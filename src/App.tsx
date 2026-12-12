@@ -34,6 +34,7 @@ export default function App() {
   const [subtitles, setSubtitles] = useState<SubtitleCue[]>([])
   const [subtitleBusy, setSubtitleBusy] = useState(false)
   const [includeSubtitles, setIncludeSubtitles] = useState(false)
+  const needsEncoding = renderMode === 'precise' || exportQuality !== 'original' || includeSubtitles
   const [subtitleTemplate, setSubtitleTemplate] = useState<'classic' | 'clean' | 'bold' | 'box'>('classic')
   const [subtitleFont, setSubtitleFont] = useState<'sans' | 'serif' | 'mono' | 'rounded'>('sans')
   const [subtitleSize, setSubtitleSize] = useState(42)
