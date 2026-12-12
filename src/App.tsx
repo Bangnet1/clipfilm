@@ -420,6 +420,20 @@ export default function App() {
     }
   }
 
+  function removeOutputs(ids: string[]) {
+    if (!ids.length) return
+    const removing = new Set(ids)
+    const removed = outputs.filter(item => removing.has(item.id))
+    removed.forEach(item => {
+      URL.revokeObjectURL(item.url)
+      outputUrls.current.delete(item.url)
+    })
+    setOutputs(old => old.filter(item => !removing.has(item.id)))
+    setSelectedOutputIds(old => old.filter(id => !removing.has(id)))
+    setPreviewOutput(current => current && removing.has(current.id) ? null : current)
+    setZipError('')
+  }
+
   async function downloadZip(items: Output[], label: string) {
     if (!items.length || zipBusy) return
     setZipBusy(true); setZipError(''); setZipProgress(0)
@@ -642,8 +656,9 @@ export default function App() {
           <button type="button" className="zip-btn secondary" onClick={() => downloadZip(outputs.filter(item => selectedOutputIds.includes(item.id)), 'Terpilih')} disabled={!selectedOutputIds.length || zipBusy}>{zipBusy ? 'Menyiapkan ZIP…' : '↓ ZIP terpilih (' + selectedOutputIds.length + ')'}</button>
           <button type="button" className="zip-btn" onClick={() => downloadZip(outputs, 'Semua')} disabled={zipBusy}>{zipBusy ? 'Menyiapkan ZIP…' : '↓ Unduh semua ZIP'}</button>
         </div>
+        <button type="button" className="delete-selected-btn" onClick={() => removeOutputs(selectedOutputIds)} disabled={!selectedOutputIds.length || zipBusy}>Hapus klip terpilih ({selectedOutputIds.length})</button>
       </div>
-      {outputs.map(output => <div className="result-row" key={output.id}><label className="result-select" aria-label={'Pilih ' + output.name}><input type="checkbox" checked={selectedOutputIds.includes(output.id)} onChange={event => setSelectedOutputIds(old => event.target.checked ? [...old, output.id] : old.filter(id => id !== output.id))}/></label><button type="button" className="result-play" onClick={() => setPreviewOutput(output)} aria-label={'Pratinjau ' + output.name}>▶</button><div className="file-info"><strong>{output.name}</strong><small>{output.kind === 'subtitle' ? 'File subtitle SRT · ' : 'Video MP4 · '}{output.source} · Part {output.part}/{output.total} · {(output.size / 1024 / 1024).toFixed(1)} MB</small></div><a className="download-btn" href={output.url} download={output.name} aria-label={'Unduh ' + output.name}>↓</a></div>)}
+      {outputs.map(output => <div className="result-row" key={output.id}><label className="result-select" aria-label={'Pilih ' + output.name}><input type="checkbox" checked={selectedOutputIds.includes(output.id)} onChange={event => setSelectedOutputIds(old => event.target.checked ? [...old, output.id] : old.filter(id => id !== output.id))}/></label><button type="button" className="result-play" onClick={() => setPreviewOutput(output)} aria-label={'Pratinjau ' + output.name}>▶</button><div className="file-info"><strong>{output.name}</strong><small>{output.kind === 'subtitle' ? 'File subtitle SRT · ' : 'Video MP4 · '}{output.source} · Part {output.part}/{output.total} · {(output.size / 1024 / 1024).toFixed(1)} MB</small></div><div className="result-actions"><a className="download-btn" href={output.url} download={output.name} aria-label={'Unduh ' + output.name}>↓</a><button type="button" className="delete-output-btn" onClick={() => removeOutputs([output.id])} aria-label={'Hapus ' + output.name} title="Hapus klip">×</button></div></div>)}
       {zipError && <div className="error-box">{zipError}</div>}
       <p className="hint">ZIP dibuat langsung di perangkat tanpa mengunggah video. File di dalam ZIP dikelompokkan berdasarkan nama video sumber. Unduh satu per satu tetap tersedia.</p>
     </section>}
