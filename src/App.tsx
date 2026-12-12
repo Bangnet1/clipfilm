@@ -21,6 +21,7 @@ export default function App() {
   const [mode, setMode] = useState<'duration' | 'count'>('duration')
   const [splitSeconds, setSplitSeconds] = useState(60)
   const [splitCount, setSplitCount] = useState(5)
+  const [renderMode, setRenderMode] = useState<'fast' | 'precise'>('fast')
   const [ready, setReady] = useState(false)
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState(0)
@@ -191,13 +192,31 @@ export default function App() {
           const outputName = `${safeName(source.file.name)}_Part_${String(part + 1).padStart(2, '0')}.mp4`
           setStatus(`Video ${sourceIndex + 1}/${sources.length} · Membuat Part ${part + 1}/${count}`)
           setProgress(Math.round((completed / Math.max(1, totalJobs)) * 100))
-          const exitCode = await engine.exec([
+          const fastArgs = [
+            '-ss', start.toFixed(3), '-i', inputName, '-t', duration.toFixed(3),
+            '-map', '0:v:0', '-map', '0:a?', '-sn', '-dn',
+            '-c', 'copy', '-avoid_negative_ts', 'make_zero', '-reset_timestamps', '1',
+            '-movflags', '+faststart', outputName,
+          ]
+          const preciseArgs = [
             '-ss', start.toFixed(3), '-i', inputName, '-t', duration.toFixed(3),
             '-map', '0:v:0', '-map', '0:a?', '-c:v', 'libx264', '-preset', 'ultrafast',
             '-crf', '23', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart',
             '-avoid_negative_ts', 'make_zero', outputName,
-          ])
-          if (exitCode !== 0) throw new Error(`FFmpeg gagal membuat ${outputName}. Coba video lebih pendek atau resolusi lebih rendah.`)
+          ]
+          let exitCode: number
+          if (renderMode === 'fast') {
+            setStatus(`⚡ Memotong tanpa render ulang · Part ${part + 1}/${count}`)
+            exitCode = await engine.exec(fastArgs)
+            if (exitCode !== 0) {
+              setStatus('Format sumber tidak mendukung pemotongan cepat. Beralih ke render kompatibel…')
+              exitCode = await engine.exec(preciseArgs)
+            }
+          } else {
+            setStatus(`Merender ulang untuk potongan lebih presisi · Part ${part + 1}/${count}`)
+            exitCode = await engine.exec(preciseArgs)
+          }
+          if (exitCode !== 0) throw new Error(`FFmpeg gagal membuat ${outputName}. Coba mode Super cepat atau gunakan video MP4 H.264.`)
           const data = await engine.readFile(outputName)
           const blob = new Blob([data as Uint8Array<ArrayBuffer>], { type: 'video/mp4' })
           created.push({ id: crypto.randomUUID(), name: outputName, url: URL.createObjectURL(blob), size: blob.size, source: source.file.name, part: part + 1, total: count, kind: 'video' })
@@ -252,6 +271,14 @@ export default function App() {
       <div className="mode-switch"><button className={mode === 'duration' ? 'active' : ''} onClick={() => setMode('duration')}>Per durasi</button><button className={mode === 'count' ? 'active' : ''} onClick={() => setMode('count')}>Jumlah klip</button></div>
       {mode === 'duration' ? <div className="settings-card"><label>Durasi setiap klip</label><div className="duration-options">{[15,30,60,90,120].map(value => <button key={value} className={splitSeconds === value ? 'chosen' : ''} onClick={() => setSplitSeconds(value)}>{value}<small>detik</small></button>)}</div><div className="custom-field"><span>Atau isi durasi sendiri (detik)</span><input type="number" min="1" max="3600" value={splitSeconds} onChange={event => setSplitSeconds(Math.max(1, Math.min(3600, Number(event.target.value) || 1)))}/></div></div> : <div className="settings-card"><label>Jumlah klip per video</label><div className="count-control"><button onClick={() => setSplitCount(Math.max(1, splitCount - 1))}>−</button><strong>{splitCount}</strong><button onClick={() => setSplitCount(Math.min(500, splitCount + 1))}>+</button></div><small className="hint">Durasi dibagi rata. Maksimal 500 klip per video.</small></div>}
       <div className="output-note"><span>✦</span><p>Nama file dibuat otomatis: <b>NamaVideo_Part_01.mp4</b>, Part 02, dan seterusnya. Klip terakhir menyesuaikan sisa durasi.</p></div>
+      <div className="settings-card render-settings">
+        <label>Kecepatan pemrosesan</label>
+        <div className="mode-switch">
+          <button className={renderMode === 'fast' ? 'active' : ''} onClick={() => setRenderMode('fast')} disabled={busy}>⚡ Super cepat</button>
+          <button className={renderMode === 'precise' ? 'active' : ''} onClick={() => setRenderMode('precise')} disabled={busy}>Presisi</button>
+        </div>
+        <small className="hint">{renderMode === 'fast' ? 'Tanpa encode ulang — jauh lebih cepat dan kualitas asli terjaga. Batas potong mengikuti keyframe terdekat; jika format tidak cocok, aplikasi otomatis mencoba render kompatibel.' : 'Encode ulang agar titik potong lebih presisi. Lebih lambat dan lebih berat untuk HP.'}</small>
+      </div>
       <button className="primary-btn" onClick={runSplit} disabled={!sources.length || busy}>{busy ? <><span className="spinner"/> Memproses…</> : <>▶ &nbsp; Mulai Auto Split</>}</button>
       <label className="subtitle-toggle"><input type="checkbox" checked={includeSubtitles} onChange={event => setIncludeSubtitles(event.target.checked)} disabled={busy || subtitleBusy}/> <span><b>Sertakan subtitle otomatis</b><small>Opsional · Buat file SRT terpisah untuk setiap klip. Proses transkripsi membutuhkan waktu lebih lama.</small></span></label>
       <div className="engine-status"><span className={ready ? 'status-dot ready' : 'status-dot'} />{ready ? 'Mesin video siap di perangkat' : 'Mesin video akan dimuat saat pertama digunakan'}</div>
