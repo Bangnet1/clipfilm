@@ -56,7 +56,7 @@ export default function App() {
     engine.on('log', ({ message }) => {
       if (message.includes('frame=') || message.includes('time=')) setStatus('Mesin video sedang memproses klip…')
     })
-    engine.on('progress', ({ progress: value }) => setProgress(Math.max(0, Math.min(100, Math.round(value * 100))))
+    engine.on('progress', ({ progress: value }) => setProgress(Math.max(0, Math.min(100, Math.round(value * 100)))))
     setStatus('Mengunduh mesin FFmpeg ke browser (sekali saja)…')
     await engine.load({
       coreURL: await toBlobURL(`${CORE}/ffmpeg-core.js`, 'text/javascript'),
@@ -114,15 +114,6 @@ export default function App() {
     } finally {
       setBusy(false)
     }
-  }
-
-  function clearAll() {
-    if (busy) return
-    outputs.forEach(item => URL.revokeObjectURL(item.url))
-    sources.forEach(item => { /* source files are owned by the browser input */ void item })
-    setOutputs([]); setSources([]); setProgress(0); setError('')
-    if (picker.current) picker.current.value = ''
-    setStatus('Pilih video untuk mulai mengedit.')
   }
 
   return <main className="app-shell">
