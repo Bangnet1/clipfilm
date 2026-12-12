@@ -18,3 +18,6 @@
 .subtitle-preview-frame.portrait .subtitle-preview-caption{max-width:92%}
 .subtitle-preview-frame.portrait .preview-watermark{top:10px;right:10px}
 @media(max-width:390px){.preview-format-control .mode-switch{grid-template-columns:1fr}.subtitle-preview-frame.portrait{width:min(100%,290px)}}
+
+
+.device-advice{display:flex;flex-direction:column;gap:5px;padding:12px 14px;margin:12px 0;border:1px solid rgba(148,163,184,.2);border-radius:12px;background:rgba(148,163,184,.06);font-size:12px}.device-advice b{font-size:13px}.device-advice span{color:#aebbd0}.device-advice small{color:#aebbd0;line-height:1.5}.device-hemat{border-color:rgba(245,158,11,.3)}.device-tinggi{border-color:rgba(34,197,94,.25)}
