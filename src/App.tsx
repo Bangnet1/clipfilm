@@ -5,6 +5,7 @@ import { pipeline } from '@huggingface/transformers'
 type Source = { id: string; file: File; duration: number; width: number; height: number; data: Uint8Array<ArrayBuffer> }
 type Output = { id: string; name: string; url: string; size: number; source: string; part: number; total: number; kind?: 'video' | 'subtitle' }
 type SubtitleCue = { start: number; end: number; text: string }
+type WebCodecsStatus = 'checking' | 'supported' | 'unsupported' | 'error'
 let whisperPipeline: any = null
 const subtitleCache = new Map<string, SubtitleCue[]>()
 
@@ -28,6 +29,7 @@ export default function App() {
   const qualityHeight = exportQuality === 'original' ? null : Number(exportQuality)
   const qualityCrf = exportQuality === '1080' ? '20' : exportQuality === '480' ? '26' : '23'
   const [ready, setReady] = useState(false)
+  const [webCodecsStatus, setWebCodecsStatus] = useState<WebCodecsStatus>('checking')
   const deviceProfile = useMemo(() => {
     const nav = navigator as Navigator & { deviceMemory?: number }
     // Browser APIs expose coarse estimates and may be unavailable on some Android browsers.
@@ -72,10 +74,34 @@ export default function App() {
   }
 
   useEffect(() => {
+    let active = true
+    const probeWebCodecs = async () => {
+      try {
+        type EncoderApi = { isConfigSupported: (config: Record<string, unknown>) => Promise<{ supported: boolean }> }
+        const encoder = (window as Window & { VideoEncoder?: EncoderApi }).VideoEncoder
+        if (!encoder) {
+          if (active) setWebCodecsStatus('unsupported')
+          return
+        }
+        const result = await encoder.isConfigSupported({
+          codec: 'avc1.42001f',
+          width: 1280,
+          height: 720,
+          bitrate: 2_500_000,
+          framerate: 30,
+          hardwareAcceleration: 'prefer-hardware',
+        })
+        if (active) setWebCodecsStatus(result.supported ? 'supported' : 'unsupported')
+      } catch {
+        if (active) setWebCodecsStatus('error')
+      }
+    }
+    void probeWebCodecs()
     const timer = window.setInterval(() => {
       if (etaDeadline.current) setEtaSeconds(Math.max(0, Math.ceil((etaDeadline.current - Date.now()) / 1000)))
     }, 1000)
     return () => {
+      active = false
       window.clearInterval(timer)
       outputUrls.current.forEach(url => URL.revokeObjectURL(url))
       outputUrls.current.clear()
@@ -459,6 +485,11 @@ export default function App() {
         <small className="hint">Saat subtitle aktif, aplikasi harus merender ulang video agar teks tertanam. Proses lebih lama daripada Super cepat.</small>
       </div>}
       <div className="engine-status"><span className={ready ? 'status-dot ready' : 'status-dot'} />{ready ? 'Mesin video siap di perangkat' : 'Mesin video akan dimuat saat pertama digunakan'}</div>
+      <div className="codec-check">
+        <b>Kompatibilitas WebCodecs</b>
+        <span className={`codec-state codec-${webCodecsStatus}`}>{webCodecsStatus === 'checking' ? 'Memeriksa dukungan H.264…' : webCodecsStatus === 'supported' ? 'Encoder H.264 tersedia di browser' : webCodecsStatus === 'unsupported' ? 'Encoder H.264 WebCodecs tidak tersedia' : 'Pemeriksaan encoder gagal di browser ini'}</span>
+        <small>{webCodecsStatus === 'supported' ? 'Browser melaporkan konfigurasi H.264 720p dapat digunakan. Ini belum membuktikan akselerasi hardware aktif; ekspor tetap memakai FFmpeg sampai jalur muxing MP4 WebCodecs selesai dibuat.' : 'FFmpeg.wasm tetap menjadi mesin ekspor utama agar pemrosesan tetap kompatibel.'}</small>
+      </div>
       <div className={`device-advice device-${deviceProfile.tier}`}><b>{deviceProfile.label}</b><span>{deviceProfile.memory !== null ? `RAM browser: sekitar ${deviceProfile.memory} GB` : 'RAM: tidak dilaporkan browser'} · {deviceProfile.cores !== null ? `${deviceProfile.cores} core CPU terdeteksi` : 'Jumlah core CPU tidak dilaporkan'}</span><small>{deviceProfile.tier === 'hemat' ? 'Untuk menghindari kehabisan memori, proses satu video berukuran besar dalam satu sesi dan pilih Original tanpa subtitle jika mengutamakan kecepatan.' : deviceProfile.tier === 'tinggi' ? 'Perangkat terdeteksi memiliki kapasitas relatif tinggi. Render resolusi tinggi tetap bergantung pada codec dan suhu perangkat.' : 'Profil ini perkiraan karena browser membatasi informasi perangkat. Gunakan Original tanpa subtitle untuk pemotongan tercepat.'}</small></div>
       {(busy || progress > 0) && <div className="progress-wrap"><div className="progress-label"><span>{status}{etaSeconds !== null ? ` · Estimasi selesai ${formatEta(etaSeconds)} lagi` : busy ? " · Menghitung estimasi…" : ""}</span><b>{progress}%</b></div><div className="progress-track"><div style={{width: progress + '%'}}/></div></div>}
       {error && <div className="error-box">{error}</div>}
