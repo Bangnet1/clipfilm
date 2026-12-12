@@ -19,6 +19,7 @@ export default function App() {
   const picker = useRef<HTMLInputElement>(null)
   const ffmpeg = useRef<FFmpeg | null>(null)
   const outputUrls = useRef<Set<string>>(new Set())
+  const cancelRequested = useRef(false)
   const [sources, setSources] = useState<Source[]>([])
   const [outputs, setOutputs] = useState<Output[]>([])
   const [mode, setMode] = useState<'duration' | 'count'>('duration')
@@ -329,6 +330,7 @@ export default function App() {
 
   async function runSplit() {
     if (!sources.length || busy) return
+    cancelRequested.current = false
     setBusy(true); setError(''); setProgress(0)
     outputUrls.current.forEach(url => URL.revokeObjectURL(url))
     outputUrls.current.clear()
@@ -341,8 +343,10 @@ export default function App() {
       let completed = 0
       const totalJobs = sources.reduce((sum, source) => sum + (mode === 'duration' ? Math.ceil(source.duration / Math.max(1, splitSeconds)) : Math.max(1, Math.min(500, splitCount))), 0)
       for (let sourceIndex = 0; sourceIndex < sources.length; sourceIndex++) {
+        if (cancelRequested.current) break
         const source = sources[sourceIndex]
         const sourceCues = includeSubtitles ? await transcribeSource(source, engine, message => setStage('Subtitle AI · ' + message, Math.max(15, Math.ceil(source.duration * 1.5)))) : []
+        if (cancelRequested.current) break
         const inputName = `input_${sourceIndex}.${(source.file.name.split('.').pop() || 'mp4').replace(/[^a-z0-9]/gi, '')}`
         try {
           setStage(`Memuat ${source.file.name} ke memori pemrosesan…`, Math.max(2, Math.ceil(source.file.size / (30 * 1024 * 1024))))
@@ -350,6 +354,7 @@ export default function App() {
           const count = mode === 'duration' ? Math.ceil(source.duration / Math.max(1, splitSeconds)) : Math.max(1, Math.min(500, splitCount))
           const length = mode === 'duration' ? Math.max(1, splitSeconds) : source.duration / count
           for (let part = 0; part < count; part++) {
+            if (cancelRequested.current) break
             const start = part * length
             const duration = Math.min(length, source.duration - start)
             if (duration <= 0) continue
@@ -400,12 +405,20 @@ export default function App() {
           await engine.deleteFile(inputName).catch(() => {})
         }
       }
-      setProgress(100)
-      setStage(`Selesai! ${created.length} klip berhasil dibuat.`, null)
+      if (cancelRequested.current) {
+        setStage(`Pemrosesan dihentikan. ${created.length} klip yang sudah selesai tetap tersedia.`, null)
+      } else {
+        setProgress(100)
+        setStage(`Selesai! ${created.length} klip berhasil dibuat.`, null)
+      }
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Terjadi kesalahan saat memproses video.'
-      setError(message)
-      setStage('Pemrosesan berhenti. Hasil yang sudah selesai tetap tersedia di bawah.', null)
+      if (cancelRequested.current) {
+        setStage(`Pemrosesan dihentikan. ${created.length} klip yang sudah selesai tetap tersedia.`, null)
+      } else {
+        const message = err instanceof Error ? err.message : 'Terjadi kesalahan saat memproses video.'
+        setError(message)
+        setStage('Pemrosesan berhenti. Hasil yang sudah selesai tetap tersedia di bawah.', null)
+      }
     } finally {
       setBusy(false); setEtaSeconds(null); etaDeadline.current = null
     }
@@ -450,7 +463,10 @@ export default function App() {
         </div>
         <small className="hint">{needsEncoding ? 'Encode ulang aktif karena kualitas ekspor perlu disesuaikan atau subtitle ditempel.' : renderMode === 'fast' ? 'Tanpa encode ulang — jauh lebih cepat dan kualitas asli terjaga. Batas potong mengikuti keyframe terdekat.' : 'Encode ulang agar titik potong lebih presisi. Lebih lambat dan lebih berat untuk HP.'}</small>
       </div>
-      <button className="primary-btn" onClick={runSplit} disabled={!sources.length || busy}>{busy ? <><span className="spinner"/> Memproses…</> : <>▶ &nbsp; Mulai Auto Split</>}</button>
+      <div className="process-actions">
+        <button className="primary-btn" onClick={runSplit} disabled={!sources.length || busy}>{busy ? <><span className="spinner"/> Memproses…</> : <>▶ &nbsp; Mulai Auto Split</>}</button>
+        {busy && <button className="cancel-btn" onClick={() => { cancelRequested.current = true; setStatus('Permintaan berhenti diterima. Menyelesaikan klip yang sedang diproses…') }}>Hentikan</button>}
+      </div>
       <label className="subtitle-toggle"><input type="checkbox" checked={includeSubtitles} onChange={event => setIncludeSubtitles(event.target.checked)} disabled={busy}/> <span><b>Tempelkan subtitle otomatis ke video</b><small>Subtitle akan menyatu permanen dengan gambar video hasil split.</small></span></label>
       {includeSubtitles && <div className="settings-card subtitle-design">
         <label>Desain subtitle video</label>
