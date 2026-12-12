@@ -228,6 +228,66 @@ export default function App() {
   }
 
 
+  async function transcribeSource(source: Source, engine: FFmpeg, onStatus?: (message: string) => void): Promise<SubtitleCue[]> {
+    const extension = (source.file.name.split('.').pop() || 'mp4').replace(/[^a-z0-9]/gi, '')
+    const inputName = 'whisper_' + source.id + '.' + extension
+    const audioName = 'audio_' + source.id + '.wav'
+    try {
+      onStatus?.('Mengekstrak audio dari ' + source.file.name + '… (estimasi berdasarkan durasi video)')
+      await engine.writeFile(inputName, source.data.slice())
+      const exitCode = await engine.exec(['-i', inputName, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-f', 'wav', audioName])
+      if (exitCode !== 0) throw new Error('FFmpeg tidak dapat mengekstrak audio. Pastikan video memiliki audio dan formatnya didukung.')
+      const wav = await engine.readFile(audioName) as Uint8Array
+      const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength)
+      let offset = 12
+      while (offset + 8 <= wav.byteLength) {
+        const chunkId = String.fromCharCode(wav[offset], wav[offset + 1], wav[offset + 2], wav[offset + 3])
+        const chunkSize = view.getUint32(offset + 4, true)
+        if (chunkId === 'data') { offset += 8; break }
+        offset += 8 + chunkSize + (chunkSize % 2)
+      }
+      const sampleCount = Math.max(0, Math.floor((wav.byteLength - offset) / 2))
+      if (!sampleCount) throw new Error('Audio kosong atau tidak terbaca.')
+      const audio = new Float32Array(sampleCount)
+      for (let i = 0; i < sampleCount; i++) audio[i] = view.getInt16(offset + i * 2, true) / 32768
+      onStatus?.('Memuat model Whisper lokal (pertama kali perlu unduhan model)…')
+      if (!whisperPipeline) whisperPipeline = await pipeline('automatic-speech-recognition', 'onnx-community/whisper-tiny', { device: 'wasm', dtype: 'q8' })
+      onStatus?.('Whisper mengenali ucapan Bahasa Indonesia…')
+      const result = await whisperPipeline(audio, { language: 'indonesian', task: 'transcribe', return_timestamps: 'chunk', chunk_length_s: 30, stride_length_s: 5 }) as { text?: string; chunks?: Array<{ timestamp?: [number | null, number | null]; text: string }> }
+      const chunks = (result.chunks || []).filter(chunk => chunk.text?.trim())
+      const cues: SubtitleCue[] = chunks.map((chunk, index) => {
+        const start = Math.max(0, Number(chunk.timestamp?.[0] ?? index * 5))
+        return { start, end: Math.max(start + 0.5, Number(chunk.timestamp?.[1] ?? Math.min(source.duration, (index + 1) * 5))), text: chunk.text.trim() }
+      })
+      if (!cues.length && result.text?.trim()) cues.push({ start: 0, end: source.duration, text: result.text.trim() })
+      if (!cues.length) throw new Error('Whisper tidak menemukan ucapan. Coba video dengan suara yang lebih jelas.')
+      return cues
+    } finally {
+      try { await engine.deleteFile(audioName) } catch {}
+      try { await engine.deleteFile(inputName) } catch {}
+    }
+  }
+
+  async function createSubtitles() {
+    if (!sources.length || subtitleBusy) return
+    setSubtitleBusy(true); setSubtitles([]); setError('')
+    try {
+      const engine = await loadEngine()
+      const cues = await transcribeSource(sources[0], engine, setSubtitleStatus)
+      setSubtitles(cues)
+      setSubtitleStatus('Selesai: ' + cues.length + ' segmen subtitle dibuat dari ' + sources[0].file.name + '.')
+      setEtaSeconds(null); etaDeadline.current = null
+    } catch (err) {
+      setSubtitleStatus(err instanceof Error ? err.message : String(err))
+    } finally { setSubtitleBusy(false); setEtaSeconds(null); etaDeadline.current = null }
+  }
+
+  function downloadSrt() {
+    if (!subtitles.length) return
+    const content = subtitles.map((cue, index) => String(index + 1) + '\n' + srtTime(cue.start) + ' --> ' + srtTime(cue.end) + '\n' + cue.text).join('\n\n')
+    const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }))
+    const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'AutoSplit_Subtitle_ID.srt'; anchor.click(); URL.revokeObjectURL(url)
+  }
   async function runSplit() {
     if (!sources.length || busy) return
     setBusy(true); setError(''); setProgress(0); setOutputs([])
