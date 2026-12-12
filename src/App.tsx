@@ -385,16 +385,6 @@ export default function App() {
       <label className="subtitle-toggle"><input type="checkbox" checked={includeSubtitles} onChange={event => setIncludeSubtitles(event.target.checked)} disabled={busy}/> <span><b>Tempelkan subtitle otomatis ke video</b><small>Subtitle akan menyatu permanen dengan gambar video hasil split.</small></span></label>
       {includeSubtitles && <div className="settings-card subtitle-design">
         <label>Desain subtitle video</label>
-        <small className="hint">Template</small>
-        <div className="mode-switch">
-          {(['classic','clean','bold','box'] as const).map(value => <button key={value} className={subtitleTemplate === value ? 'active' : ''} onClick={() => setSubtitleTemplate(value)} disabled={busy}>{value === 'classic' ? 'Classic' : value === 'clean' ? 'Clean' : value === 'bold' ? 'Bold' : 'Box'}</button>)}
-        </div>
-        <div className="subtitle-controls">
-          <label>Font<select value={subtitleFont} onChange={event => setSubtitleFont(event.target.value as typeof subtitleFont)} disabled={busy}><option value="sans">Sans-serif</option><option value="serif">Serif</option><option value="mono">Monospace</option><option value="rounded">Rounded</option></select></label>
-          <label>Ukuran <b>{subtitleSize}px</b><input type="range" min="24" max="72" step="2" value={subtitleSize} onChange={event => setSubtitleSize(Number(event.target.value))} disabled={busy}/></label>
-          <label>Animasi<select value={subtitleAnimation} onChange={event => setSubtitleAnimation(event.target.value as typeof subtitleAnimation)} disabled={busy}><option value="none">Tanpa animasi</option><option value="fade">Fade In / Out</option><option value="pop">Pop</option></select></label>
-          <label>Posisi<select value={subtitlePosition} onChange={event => setSubtitlePosition(event.target.value as typeof subtitlePosition)} disabled={busy}><option value="top">Atas</option><option value="middle">Tengah</option><option value="bottom">Bawah</option></select></label>
-        </div>
         <div className="subtitle-preview-wrap">
           <div className="preview-format-control">
             <span>Format preview</span>
@@ -411,6 +401,16 @@ export default function App() {
             <input className="preview-text-input" value={subtitlePreviewText} onChange={event => setSubtitlePreviewText(event.target.value)} maxLength={120} placeholder="Ketik contoh subtitle…" disabled={busy}/>
           </label>
           <small className="hint">Pratinjau berubah langsung mengikuti template, font, ukuran, animasi, dan posisi yang dipilih. Ini simulasi tampilan; hasil akhir dirender ke video.</small>
+        </div>
+        <small className="hint">Template</small>
+        <div className="mode-switch">
+          {(['classic','clean','bold','box'] as const).map(value => <button key={value} className={subtitleTemplate === value ? 'active' : ''} onClick={() => setSubtitleTemplate(value)} disabled={busy}>{value === 'classic' ? 'Classic' : value === 'clean' ? 'Clean' : value === 'bold' ? 'Bold' : 'Box'}</button>)}
+        </div>
+        <div className="subtitle-controls">
+          <label>Font<select value={subtitleFont} onChange={event => setSubtitleFont(event.target.value as typeof subtitleFont)} disabled={busy}><option value="sans">Sans-serif</option><option value="serif">Serif</option><option value="mono">Monospace</option><option value="rounded">Rounded</option></select></label>
+          <label>Ukuran <b>{subtitleSize}px</b><input type="range" min="24" max="72" step="2" value={subtitleSize} onChange={event => setSubtitleSize(Number(event.target.value))} disabled={busy}/></label>
+          <label>Animasi<select value={subtitleAnimation} onChange={event => setSubtitleAnimation(event.target.value as typeof subtitleAnimation)} disabled={busy}><option value="none">Tanpa animasi</option><option value="fade">Fade In / Out</option><option value="pop">Pop</option></select></label>
+          <label>Posisi<select value={subtitlePosition} onChange={event => setSubtitlePosition(event.target.value as typeof subtitlePosition)} disabled={busy}><option value="top">Atas</option><option value="middle">Tengah</option><option value="bottom">Bawah</option></select></label>
         </div>
         <small className="hint">Saat subtitle aktif, aplikasi harus merender ulang video agar teks tertanam. Proses lebih lama daripada Super cepat.</small>
       </div>}
