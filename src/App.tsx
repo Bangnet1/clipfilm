@@ -17,6 +17,7 @@ function safeName(name: string) { return name.replace(/\.[^/.]+$/, '').replace(/
 export default function App() {
   const picker = useRef<HTMLInputElement>(null)
   const ffmpeg = useRef<FFmpeg | null>(null)
+  const outputUrls = useRef<Set<string>>(new Set())
   const [sources, setSources] = useState<Source[]>([])
   const [outputs, setOutputs] = useState<Output[]>([])
   const [mode, setMode] = useState<'duration' | 'count'>('duration')
@@ -57,7 +58,11 @@ export default function App() {
     const timer = window.setInterval(() => {
       if (etaDeadline.current) setEtaSeconds(Math.max(0, Math.ceil((etaDeadline.current - Date.now()) / 1000)))
     }, 1000)
-    return () => window.clearInterval(timer)
+    return () => {
+      window.clearInterval(timer)
+      outputUrls.current.forEach(url => URL.revokeObjectURL(url))
+      outputUrls.current.clear()
+    }
   }, [])
 
   function formatEta(seconds: number) {
@@ -282,7 +287,10 @@ export default function App() {
 
   async function runSplit() {
     if (!sources.length || busy) return
-    setBusy(true); setError(''); setProgress(0); setOutputs([])
+    setBusy(true); setError(''); setProgress(0)
+    outputUrls.current.forEach(url => URL.revokeObjectURL(url))
+    outputUrls.current.clear()
+    setOutputs([])
     setStage('Menyiapkan antrean video…', Math.max(10, Math.ceil(totalDuration * (includeSubtitles ? 2.5 : renderMode === 'fast' ? 0.08 : 1.2))))
     const created: Output[] = []
     try {
@@ -293,55 +301,61 @@ export default function App() {
         const source = sources[sourceIndex]
         const sourceCues = includeSubtitles ? await transcribeSource(source, engine, message => setStage('Subtitle AI · ' + message, Math.max(15, Math.ceil(source.duration * 1.5)))) : []
         const inputName = `input_${sourceIndex}.${(source.file.name.split('.').pop() || 'mp4').replace(/[^a-z0-9]/gi, '')}`
-        setStage(`Memuat ${source.file.name} ke memori pemrosesan…`, Math.max(2, Math.ceil(source.file.size / (30 * 1024 * 1024))))
-        await engine.writeFile(inputName, source.data)
-        const count = mode === 'duration' ? Math.ceil(source.duration / Math.max(1, splitSeconds)) : Math.max(1, Math.min(500, splitCount))
-        const length = mode === 'duration' ? Math.max(1, splitSeconds) : source.duration / count
-        for (let part = 0; part < count; part++) {
-          const start = part * length
-          const duration = Math.min(length, source.duration - start)
-          if (duration <= 0) continue
-          const outputName = `${safeName(source.file.name)}_Part_${String(part + 1).padStart(2, '0')}.mp4`
-          setStatus(`Video ${sourceIndex + 1}/${sources.length} · Membuat Part ${part + 1}/${count}`)
-          setProgress(Math.round((completed / Math.max(1, totalJobs)) * 100))
-          const fastArgs = [
-            '-ss', start.toFixed(3), '-i', inputName, '-t', duration.toFixed(3),
-            '-map', '0:v:0', '-map', '0:a?', '-sn', '-dn',
-            '-c', 'copy', '-avoid_negative_ts', 'make_zero', '-reset_timestamps', '1',
-            '-movflags', '+faststart', outputName,
-          ]
-          const preciseArgs = [
-            '-ss', start.toFixed(3), '-i', inputName, '-t', duration.toFixed(3),
-            '-map', '0:v:0', '-map', '0:a?', ...(qualityHeight ? ['-vf', `scale=w='trunc(iw*min(1,${qualityHeight}/ih)/2)*2':h='trunc(ih*min(1,${qualityHeight}/ih)/2)*2'`] : []), '-c:v', 'libx264', '-preset', 'ultrafast',
-            '-crf', qualityCrf, '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart',
-            '-avoid_negative_ts', 'make_zero', outputName,
-          ]
-          const subtitlesBurned = includeSubtitles && sourceCues.length
-            ? (setStatus(`Menempelkan subtitle ke video · Part ${part + 1}/${count}`), await burnSubtitles(engine, inputName, outputName, source, start, duration, sourceCues))
-            : false
-          if (!subtitlesBurned) {
-            let exitCode: number
-            if (!needsEncoding) {
-              setStage(`⚡ Memotong tanpa render ulang · Part ${part + 1}/${count}`, Math.max(2, Math.ceil(duration * 0.08)))
-              exitCode = await engine.exec(fastArgs)
-              if (exitCode !== 0) {
-                setStage('Format sumber tidak mendukung pemotongan cepat. Beralih ke render kompatibel…', Math.max(8, Math.ceil(duration * 1.2)))
+        try {
+          setStage(`Memuat ${source.file.name} ke memori pemrosesan…`, Math.max(2, Math.ceil(source.file.size / (30 * 1024 * 1024))))
+          await engine.writeFile(inputName, source.data)
+          const count = mode === 'duration' ? Math.ceil(source.duration / Math.max(1, splitSeconds)) : Math.max(1, Math.min(500, splitCount))
+          const length = mode === 'duration' ? Math.max(1, splitSeconds) : source.duration / count
+          for (let part = 0; part < count; part++) {
+            const start = part * length
+            const duration = Math.min(length, source.duration - start)
+            if (duration <= 0) continue
+            const outputName = `${safeName(source.file.name)}_Part_${String(part + 1).padStart(2, '0')}.mp4`
+            setStatus(`Video ${sourceIndex + 1}/${sources.length} · Membuat Part ${part + 1}/${count}`)
+            setProgress(Math.round((completed / Math.max(1, totalJobs)) * 100))
+            const fastArgs = [
+              '-ss', start.toFixed(3), '-i', inputName, '-t', duration.toFixed(3),
+              '-map', '0:v:0', '-map', '0:a?', '-sn', '-dn',
+              '-c', 'copy', '-avoid_negative_ts', 'make_zero', '-reset_timestamps', '1',
+              '-movflags', '+faststart', outputName,
+            ]
+            const preciseArgs = [
+              '-ss', start.toFixed(3), '-i', inputName, '-t', duration.toFixed(3),
+              '-map', '0:v:0', '-map', '0:a?', ...(qualityHeight ? ['-vf', `scale=w='trunc(iw*min(1,${qualityHeight}/ih)/2)*2':h='trunc(ih*min(1,${qualityHeight}/ih)/2)*2'`] : []), '-c:v', 'libx264', '-preset', 'ultrafast',
+              '-crf', qualityCrf, '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart',
+              '-avoid_negative_ts', 'make_zero', outputName,
+            ]
+            const subtitlesBurned = includeSubtitles && sourceCues.length
+              ? (setStatus(`Menempelkan subtitle ke video · Part ${part + 1}/${count}`), await burnSubtitles(engine, inputName, outputName, source, start, duration, sourceCues))
+              : false
+            if (!subtitlesBurned) {
+              let exitCode: number
+              if (!needsEncoding) {
+                setStage(`⚡ Memotong tanpa render ulang · Part ${part + 1}/${count}`, Math.max(2, Math.ceil(duration * 0.08)))
+                exitCode = await engine.exec(fastArgs)
+                if (exitCode !== 0) {
+                  setStage('Format sumber tidak mendukung pemotongan cepat. Beralih ke render kompatibel…', Math.max(8, Math.ceil(duration * 1.2)))
+                  exitCode = await engine.exec(preciseArgs)
+                }
+              } else {
+                setStage(`${exportQuality !== 'original' ? `Merender kualitas ${exportQuality}p` : 'Merender ulang untuk potongan lebih presisi'} · Part ${part + 1}/${count}`, Math.max(8, Math.ceil(duration * 1.2)))
                 exitCode = await engine.exec(preciseArgs)
               }
-            } else {
-              setStage(`${exportQuality !== 'original' ? `Merender kualitas ${exportQuality}p` : 'Merender ulang untuk potongan lebih presisi'} · Part ${part + 1}/${count}`, Math.max(8, Math.ceil(duration * 1.2)))
-              exitCode = await engine.exec(preciseArgs)
+              if (exitCode !== 0) throw new Error(`FFmpeg gagal membuat ${outputName}. Coba mode Super cepat atau gunakan video MP4 H.264.`)
             }
-            if (exitCode !== 0) throw new Error(`FFmpeg gagal membuat ${outputName}. Coba mode Super cepat atau gunakan video MP4 H.264.`)
+            const data = await engine.readFile(outputName)
+            const blob = new Blob([data as Uint8Array<ArrayBuffer>], { type: 'video/mp4' })
+            const outputUrl = URL.createObjectURL(blob)
+        outputUrls.current.add(outputUrl)
+        created.push({ id: crypto.randomUUID(), name: outputName, url: outputUrl, size: blob.size, source: source.file.name, part: part + 1, total: count, kind: 'video' })
+            setOutputs([...created])
+            await engine.deleteFile(outputName)
+            completed++
           }
-          const data = await engine.readFile(outputName)
-          const blob = new Blob([data as Uint8Array<ArrayBuffer>], { type: 'video/mp4' })
-          created.push({ id: crypto.randomUUID(), name: outputName, url: URL.createObjectURL(blob), size: blob.size, source: source.file.name, part: part + 1, total: count, kind: 'video' })
-          setOutputs([...created])
-          await engine.deleteFile(outputName)
-          completed++
+  
+        } finally {
+          await engine.deleteFile(inputName).catch(() => {})
         }
-        await engine.deleteFile(inputName)
       }
       setProgress(100)
       setStage(`Selesai! ${created.length} klip berhasil dibuat.`, null)
@@ -372,7 +386,7 @@ export default function App() {
         <span className="browse-btn">Buka galeri</span>
       </button>
       <input ref={picker} hidden type="file" accept="video/*" multiple onChange={event => addFiles(event.target.files)} />
-      {sources.length > 0 && <div className="source-list">{sources.map((source, index) => <div className="source-row" key={source.id}><span className="file-icon">▣</span><div className="file-info"><strong>{source.file.name}</strong><small>{timecode(source.duration)} · {(source.file.size / 1024 / 1024).toFixed(1)} MB</small></div><span className="file-index">{String(index + 1).padStart(2, '0')}</span><button className="remove" onClick={() => setSources(old => old.filter(item => item.id !== source.id))} disabled={busy} aria-label="Hapus video">×</button></div>)}
+      {sources.length > 0 && <div className="source-list">{sources.map((source, index) => <div className="source-row" key={source.id}><span className="file-icon">▣</span><div className="file-info"><strong>{source.file.name}</strong><small>{timecode(source.duration)} · {(source.file.size / 1024 / 1024).toFixed(1)} MB</small></div><span className="file-index">{String(index + 1).padStart(2, '0')}</span><button className="remove" onClick={() => { subtitleCache.delete(source.id); setSources(old => old.filter(item => item.id !== source.id)) }} disabled={busy} aria-label="Hapus video">×</button></div>)}
       <div className="totals"><span>Total durasi <b>{timecode(totalDuration)}</b></span><span>Ukuran <b>{(totalSize / 1024 / 1024).toFixed(1)} MB</b></span></div></div>}
     </section>
     <section className="workspace">
