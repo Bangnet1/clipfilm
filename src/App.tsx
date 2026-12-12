@@ -10,7 +10,7 @@ function timecode(value: number) {
   const s = Math.max(0, Math.floor(value))
   return `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
 }
-function safeName(name: string) { return name.replace(/\\.[^/.]+$/, '').replace(/[^a-z0-9-_]/gi, '_') }
+function safeName(name: string) { return name.replace(/\.[^/.]+$/, '').replace(/[^a-z0-9-_]/gi, '_') }
 
 export default function App() {
   const picker = useRef<HTMLInputElement>(null)
