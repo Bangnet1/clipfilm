@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { FFmpeg } from '@ffmpeg/ffmpeg'
 import { pipeline } from '@huggingface/transformers'
 
-type Source = { id: string; file: File; duration: number; data: Uint8Array<ArrayBuffer> }
+type Source = { id: string; file: File; duration: number; width: number; height: number; data: Uint8Array<ArrayBuffer> }
 type Output = { id: string; name: string; url: string; size: number; source: string; part: number; total: number; kind?: 'video' | 'subtitle' }
 type SubtitleCue = { start: number; end: number; text: string }
 let whisperPipeline: any = null
@@ -30,6 +30,11 @@ export default function App() {
   const [subtitles, setSubtitles] = useState<SubtitleCue[]>([])
   const [subtitleBusy, setSubtitleBusy] = useState(false)
   const [includeSubtitles, setIncludeSubtitles] = useState(false)
+  const [subtitleTemplate, setSubtitleTemplate] = useState<'classic' | 'clean' | 'bold' | 'box'>('classic')
+  const [subtitleFont, setSubtitleFont] = useState<'sans' | 'serif' | 'mono' | 'rounded'>('sans')
+  const [subtitleSize, setSubtitleSize] = useState(42)
+  const [subtitleAnimation, setSubtitleAnimation] = useState<'none' | 'fade' | 'pop'>('fade')
+  const [subtitlePosition, setSubtitlePosition] = useState<'top' | 'middle' | 'bottom'>('bottom')
   const [subtitleStatus, setSubtitleStatus] = useState('Pilih video untuk membuat subtitle Bahasa Indonesia.')
 
   const totalDuration = useMemo(() => sources.reduce((sum, item) => sum + item.duration, 0), [sources])
@@ -47,14 +52,17 @@ export default function App() {
         setStatus('Menyalin video ke memori aplikasi: ' + file.name + '…')
         const data = new Uint8Array(await file.arrayBuffer())
         const url = URL.createObjectURL(new Blob([data], { type: file.type || 'video/mp4' }))
-        const duration = await new Promise<number>(resolve => {
+        const metadata = await new Promise<{ duration: number; width: number; height: number }>(resolve => {
           const video = document.createElement('video')
           video.preload = 'metadata'
-          video.onloadedmetadata = () => { URL.revokeObjectURL(url); resolve(Number.isFinite(video.duration) ? video.duration : 0) }
-          video.onerror = () => { URL.revokeObjectURL(url); resolve(0) }
+          video.onloadedmetadata = () => {
+            URL.revokeObjectURL(url)
+            resolve({ duration: Number.isFinite(video.duration) ? video.duration : 0, width: video.videoWidth || 1280, height: video.videoHeight || 720 })
+          }
+          video.onerror = () => { URL.revokeObjectURL(url); resolve({ duration: 0, width: 1280, height: 720 }) }
           video.src = url
         })
-        if (duration > 0) measured.push({ id: crypto.randomUUID(), file, duration, data })
+        if (metadata.duration > 0) measured.push({ id: crypto.randomUUID(), file, duration: metadata.duration, width: metadata.width, height: metadata.height, data })
         else setError('Video tidak dapat dibaca atau durasinya tidak terdeteksi: ' + file.name)
       } catch (err) {
         setError('Gagal membaca video saat dipilih: ' + file.name + '. ' + (err instanceof Error ? err.message : String(err)))
@@ -109,6 +117,86 @@ export default function App() {
   }
 
   function srtTime(value: number) { const ms = Math.max(0, Math.round(value * 1000)); const h = Math.floor(ms / 3600000); const m = Math.floor((ms % 3600000) / 60000); const s = Math.floor((ms % 60000) / 1000); const milli = ms % 1000; return [h,m,s].map(v => String(v).padStart(2,'0')).join(':') + ',' + String(milli).padStart(3,'0') }
+
+  async function makeSubtitlePng(text: string, width: number, height: number): Promise<Uint8Array<ArrayBuffer>> {
+    const scale = Math.min(1, 1280 / width)
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(320, Math.round(width * scale))
+    canvas.height = Math.max(90, Math.round(height * scale * 0.22))
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw new Error('Canvas subtitle tidak tersedia di browser ini.')
+    const fontSize = Math.max(18, Math.round(subtitleSize * scale))
+    const family = subtitleFont === 'serif' ? 'Georgia, serif' : subtitleFont === 'mono' ? 'monospace' : subtitleFont === 'rounded' ? 'Trebuchet MS, sans-serif' : 'Arial, sans-serif'
+    const bold = subtitleTemplate === 'bold' || subtitleTemplate === 'classic' ? '700' : '600'
+    ctx.font = `${bold} ${fontSize}px ${family}`
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    const words = text.trim().split(/\s+/)
+    const maxWidth = canvas.width * 0.9
+    const lines: string[] = []
+    let line = ''
+    for (const word of words) {
+      const next = line ? line + ' ' + word : word
+      if (ctx.measureText(next).width > maxWidth && line) { lines.push(line); line = word } else line = next
+    }
+    if (line) lines.push(line)
+    const lineHeight = Math.round(fontSize * 1.22)
+    const contentHeight = lines.length * lineHeight
+    const padX = subtitleTemplate === 'box' ? Math.round(fontSize * 0.55) : Math.round(fontSize * 0.18)
+    const padY = subtitleTemplate === 'box' ? Math.round(fontSize * 0.3) : Math.round(fontSize * 0.14)
+    const boxW = Math.min(canvas.width - 16, Math.max(...lines.map(value => ctx.measureText(value).width)) + padX * 2)
+    const boxH = contentHeight + padY * 2
+    const x = (canvas.width - boxW) / 2
+    const y = (canvas.height - boxH) / 2
+    if (subtitleTemplate === 'box') {
+      ctx.fillStyle = 'rgba(5,10,18,.78)'
+      ctx.beginPath()
+      ctx.roundRect(x, y, boxW, boxH, Math.round(fontSize * .22))
+      ctx.fill()
+    }
+    ctx.fillStyle = '#ffffff'
+    ctx.strokeStyle = subtitleTemplate === 'clean' ? 'rgba(0,0,0,.65)' : '#080d16'
+    ctx.lineWidth = subtitleTemplate === 'clean' ? Math.max(2, fontSize * .07) : Math.max(3, fontSize * .11)
+    ctx.lineJoin = 'round'
+    if (subtitleTemplate !== 'box') ctx.shadowColor = 'rgba(0,0,0,.8)', ctx.shadowBlur = fontSize * .22, ctx.shadowOffsetY = 2
+    lines.forEach((value, index) => {
+      const ty = y + padY + lineHeight * (index + .5)
+      ctx.strokeText(value, canvas.width / 2, ty, maxWidth)
+      ctx.fillText(value, canvas.width / 2, ty, maxWidth)
+    })
+    const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error('Gagal membuat gambar subtitle.')), 'image/png'))
+    return new Uint8Array(await blob.arrayBuffer()) as Uint8Array<ArrayBuffer>
+  }
+
+  async function burnSubtitles(engine: FFmpeg, inputName: string, outputName: string, source: Source, start: number, duration: number, cues: SubtitleCue[]) {
+    const active = cues.filter(cue => cue.end > start && cue.start < start + duration)
+    if (!active.length) throw new Error('Tidak ada teks subtitle pada bagian klip ini.')
+    const args: string[] = ['-i', inputName]
+    const overlays: string[] = []
+    for (let index = 0; index < active.length; index++) {
+      const cue = active[index]
+      const localStart = Math.max(0, cue.start - start)
+      const localEnd = Math.min(duration, cue.end - start)
+      const imageName = `subtitle_${index}.png`
+      await engine.writeFile(imageName, await makeSubtitlePng(cue.text, source.width, source.height))
+      args.push('-loop', '1', '-framerate', '30', '-t', duration.toFixed(3), '-i', imageName)
+      const inputLabel = `[${index + 1}:v]`
+      const outputLabel = `[sub${index}]`
+      const y = subtitlePosition === 'top' ? 'H*0.08' : subtitlePosition === 'middle' ? '(H-h)/2' : 'H-h-H*0.07'
+      let filter = `${inputLabel}format=rgba`
+      if (subtitleAnimation === 'fade') filter += ',fade=t=in:st=0:d=0.18:alpha=1,fade=t=out:st=' + Math.max(0, localEnd - localStart - 0.18).toFixed(3) + ':d=0.18:alpha=1'
+      if (subtitleAnimation === 'pop') filter += `,scale=w='iw*(0.88+0.12*min(1,t/0.18))':h='ih*(0.88+0.12*min(1,t/0.18))':eval=frame`
+      filter += `[ov${index}];[v${index === 0 ? '0' : index - 1}][ov${index}]overlay=x=(W-w)/2:y=${y}:enable='between(t,${localStart.toFixed(3)},${localEnd.toFixed(3)})'${outputLabel}`
+      overlays.push(filter)
+      await engine.deleteFile(imageName).catch(() => {})
+    }
+    const graph = overlays.join(';')
+    args.push('-filter_complex', graph, '-map', `[sub${active.length - 1}]`, '-map', '0:a?', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '23', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', outputName)
+    const code = await engine.exec(args)
+    for (let index = 0; index < active.length; index++) await engine.deleteFile(`subtitle_${index}.png`).catch(() => {})
+    if (code !== 0) throw new Error('Gagal menempelkan subtitle. Periksa format video atau kurangi jumlah segmen subtitle.')
+  }
+
 
   async function transcribeSource(source: Source, engine: FFmpeg, onStatus?: (message: string) => void): Promise<SubtitleCue[]> {
     const extension = (source.file.name.split('.').pop() || 'mp4').replace(/[^a-z0-9]/gi, '')
@@ -204,30 +292,27 @@ export default function App() {
             '-crf', '23', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart',
             '-avoid_negative_ts', 'make_zero', outputName,
           ]
-          let exitCode: number
-          if (renderMode === 'fast') {
-            setStatus(`⚡ Memotong tanpa render ulang · Part ${part + 1}/${count}`)
-            exitCode = await engine.exec(fastArgs)
-            if (exitCode !== 0) {
-              setStatus('Format sumber tidak mendukung pemotongan cepat. Beralih ke render kompatibel…')
+          if (includeSubtitles && sourceCues.length) {
+            setStatus(`Menempelkan subtitle ke video · Part ${part + 1}/${count}`)
+            await burnSubtitles(engine, inputName, outputName, source, start, duration, sourceCues)
+          } else {
+            let exitCode: number
+            if (renderMode === 'fast') {
+              setStatus(`⚡ Memotong tanpa render ulang · Part ${part + 1}/${count}`)
+              exitCode = await engine.exec(fastArgs)
+              if (exitCode !== 0) {
+                setStatus('Format sumber tidak mendukung pemotongan cepat. Beralih ke render kompatibel…')
+                exitCode = await engine.exec(preciseArgs)
+              }
+            } else {
+              setStatus(`Merender ulang untuk potongan lebih presisi · Part ${part + 1}/${count}`)
               exitCode = await engine.exec(preciseArgs)
             }
-          } else {
-            setStatus(`Merender ulang untuk potongan lebih presisi · Part ${part + 1}/${count}`)
-            exitCode = await engine.exec(preciseArgs)
+            if (exitCode !== 0) throw new Error(`FFmpeg gagal membuat ${outputName}. Coba mode Super cepat atau gunakan video MP4 H.264.`)
           }
-          if (exitCode !== 0) throw new Error(`FFmpeg gagal membuat ${outputName}. Coba mode Super cepat atau gunakan video MP4 H.264.`)
           const data = await engine.readFile(outputName)
           const blob = new Blob([data as Uint8Array<ArrayBuffer>], { type: 'video/mp4' })
           created.push({ id: crypto.randomUUID(), name: outputName, url: URL.createObjectURL(blob), size: blob.size, source: source.file.name, part: part + 1, total: count, kind: 'video' })
-          if (includeSubtitles && sourceCues.length) {
-            const clipCues = sourceCues.filter(cue => cue.end > start && cue.start < start + duration).map(cue => ({ start: Math.max(0, cue.start - start), end: Math.min(duration, cue.end - start), text: cue.text })).filter(cue => cue.end > cue.start)
-            if (clipCues.length) {
-              const srt = clipCues.map((cue, index) => String(index + 1) + '\n' + srtTime(cue.start) + ' --> ' + srtTime(cue.end) + '\n' + cue.text).join('\n\n')
-              const srtBlob = new Blob([srt], { type: 'application/x-subrip;charset=utf-8' })
-              created.push({ id: crypto.randomUUID(), name: outputName.replace(/\.mp4$/i, '.srt'), url: URL.createObjectURL(srtBlob), size: srtBlob.size, source: source.file.name, part: part + 1, total: count, kind: 'subtitle' })
-            }
-          }
           setOutputs([...created])
           await engine.deleteFile(outputName)
           completed++
@@ -280,7 +365,22 @@ export default function App() {
         <small className="hint">{renderMode === 'fast' ? 'Tanpa encode ulang — jauh lebih cepat dan kualitas asli terjaga. Batas potong mengikuti keyframe terdekat; jika format tidak cocok, aplikasi otomatis mencoba render kompatibel.' : 'Encode ulang agar titik potong lebih presisi. Lebih lambat dan lebih berat untuk HP.'}</small>
       </div>
       <button className="primary-btn" onClick={runSplit} disabled={!sources.length || busy}>{busy ? <><span className="spinner"/> Memproses…</> : <>▶ &nbsp; Mulai Auto Split</>}</button>
-      <label className="subtitle-toggle"><input type="checkbox" checked={includeSubtitles} onChange={event => setIncludeSubtitles(event.target.checked)} disabled={busy || subtitleBusy}/> <span><b>Sertakan subtitle otomatis</b><small>Opsional · Buat file SRT terpisah untuk setiap klip. Proses transkripsi membutuhkan waktu lebih lama.</small></span></label>
+      <label className="subtitle-toggle"><input type="checkbox" checked={includeSubtitles} onChange={event => setIncludeSubtitles(event.target.checked)} disabled={busy || subtitleBusy}/> <span><b>Tempelkan subtitle otomatis ke video</b><small>Subtitle akan menyatu permanen dengan gambar video hasil split.</small></span></label>
+      {includeSubtitles && <div className="settings-card subtitle-design">
+        <label>Desain subtitle video</label>
+        <small className="hint">Template</small>
+        <div className="mode-switch">
+          {(['classic','clean','bold','box'] as const).map(value => <button key={value} className={subtitleTemplate === value ? 'active' : ''} onClick={() => setSubtitleTemplate(value)} disabled={busy}>{value === 'classic' ? 'Classic' : value === 'clean' ? 'Clean' : value === 'bold' ? 'Bold' : 'Box'}</button>)}
+        </div>
+        <div className="subtitle-controls">
+          <label>Font<select value={subtitleFont} onChange={event => setSubtitleFont(event.target.value as typeof subtitleFont)} disabled={busy}><option value="sans">Sans-serif</option><option value="serif">Serif</option><option value="mono">Monospace</option><option value="rounded">Rounded</option></select></label>
+          <label>Ukuran <b>{subtitleSize}px</b><input type="range" min="24" max="72" step="2" value={subtitleSize} onChange={event => setSubtitleSize(Number(event.target.value))} disabled={busy}/></label>
+          <label>Animasi<select value={subtitleAnimation} onChange={event => setSubtitleAnimation(event.target.value as typeof subtitleAnimation)} disabled={busy}><option value="none">Tanpa animasi</option><option value="fade">Fade In / Out</option><option value="pop">Pop</option></select></label>
+          <label>Posisi<select value={subtitlePosition} onChange={event => setSubtitlePosition(event.target.value as typeof subtitlePosition)} disabled={busy}><option value="top">Atas</option><option value="middle">Tengah</option><option value="bottom">Bawah</option></select></label>
+        </div>
+        <div className="subtitle-demo">Pratinjau subtitle video</div>
+        <small className="hint">Saat subtitle aktif, aplikasi harus merender ulang video agar teks tertanam. Proses lebih lama daripada Super cepat.</small>
+      </div>}
       <div className="engine-status"><span className={ready ? 'status-dot ready' : 'status-dot'} />{ready ? 'Mesin video siap di perangkat' : 'Mesin video akan dimuat saat pertama digunakan'}</div>
       {(busy || progress > 0) && <div className="progress-wrap"><div className="progress-label"><span>{status}</span><b>{progress}%</b></div><div className="progress-track"><div style={{width: progress + '%'}}/></div></div>}
       {error && <div className="error-box">{error}</div>}
