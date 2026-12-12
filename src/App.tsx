@@ -211,8 +211,15 @@ export default function App() {
     setError('')
     const accepted = Array.from(list).filter(file => file.type.startsWith('video/'))
     const measured: Source[] = []
+    const memoryBytes = (deviceProfile.memory ?? 4) * 1024 * 1024 * 1024
+    const safeFileLimit = deviceProfile.tier === 'hemat' ? 350 : deviceProfile.tier === 'tinggi' ? 1200 : 650
+    const safeTotalLimit = Math.min(safeFileLimit, Math.floor(memoryBytes / (1024 * 1024 * 3.5)))
     for (const file of accepted) {
       try {
+        if (file.size > safeTotalLimit * 1024 * 1024) {
+          setError(`Video ${file.name} berukuran ${(file.size / 1024 / 1024).toFixed(0)} MB. Batas aman perkiraan perangkat ini ${safeTotalLimit} MB agar tab tidak kehabisan memori. Coba kompres video atau pilih file yang lebih kecil.`)
+          continue
+        }
         // Android document providers can revoke the original file handle later.
         // Copy bytes immediately while the picker grant is still active.
         setStatus('Menyalin video ke memori aplikasi: ' + file.name + '…')
@@ -234,9 +241,16 @@ export default function App() {
         setError('Gagal membaca video saat dipilih: ' + file.name + '. ' + (err instanceof Error ? err.message : String(err)))
       }
     }
+    const existingBytes = sources.reduce((sum, item) => sum + item.file.size, 0)
+    const incomingBytes = measured.reduce((sum, item) => sum + item.file.size, 0)
+    if (existingBytes + incomingBytes > safeTotalLimit * 1024 * 1024) {
+      measured.forEach(item => item.data.fill(0))
+      setError(`Total video melebihi batas aman sekitar ${safeTotalLimit} MB untuk perangkat ini. Tambahkan dan proses video secara bertahap.`)
+      return
+    }
     setSources(old => [...old, ...measured])
-    if (!measured.length) setError('Tidak ada video yang dapat dibaca. Coba format MP4, MOV, atau WebM.')
-    else setStatus(`${measured.length} video ditambahkan. Semua file tetap berada di perangkat.`)
+    if (!measured.length) setError('Tidak ada video yang dapat dibaca atau semua file melewati batas aman memori. Coba MP4 atau video yang lebih kecil.')
+    else setStatus(`${measured.length} video ditambahkan. File akan dimuat satu per satu saat diproses.`)
   }
 
   async function loadEngine() {
@@ -377,15 +391,13 @@ export default function App() {
   }
 
 
-  async function transcribeSource(source: Source, engine: FFmpeg, onStatus?: (message: string) => void): Promise<SubtitleCue[]> {
+  async function transcribeSource(source: Source, engine: FFmpeg, inputName: string, onStatus?: (message: string) => void): Promise<SubtitleCue[]> {
     const cached = subtitleCache.get(source.id)
     if (cached) { onStatus?.('Menggunakan hasil transkripsi yang tersimpan…'); return cached }
     const extension = (source.file.name.split('.').pop() || 'mp4').replace(/[^a-z0-9]/gi, '')
-    const inputName = 'whisper_' + source.id + '.' + extension
     const audioName = 'audio_' + source.id + '.wav'
     try {
       onStatus?.('Mengekstrak audio dari ' + source.file.name + '… (estimasi berdasarkan durasi video)')
-      await engine.writeFile(inputName, source.data)
       const exitCode = await engine.exec(['-i', inputName, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-f', 'wav', audioName])
       if (exitCode !== 0) throw new Error('FFmpeg tidak dapat mengekstrak audio. Pastikan video memiliki audio dan formatnya didukung.')
       const wav = await engine.readFile(audioName) as Uint8Array
@@ -416,7 +428,6 @@ export default function App() {
       return cues
     } finally {
       try { await engine.deleteFile(audioName) } catch {}
-      try { await engine.deleteFile(inputName) } catch {}
     }
   }
 
@@ -475,12 +486,16 @@ export default function App() {
       for (let sourceIndex = 0; sourceIndex < sources.length; sourceIndex++) {
         if (cancelRequested.current) break
         const source = sources[sourceIndex]
-        const sourceCues = includeSubtitles ? await transcribeSource(source, engine, message => setStage('Subtitle AI · ' + message, Math.max(15, Math.ceil(source.duration * 1.5)))) : []
-        if (cancelRequested.current) break
+        if (!source.data.byteLength) throw new Error(`Data video ${source.file.name} sudah dilepas dari memori setelah pemrosesan sebelumnya. Pilih ulang video tersebut untuk memprosesnya kembali.`)
         const inputName = `input_${sourceIndex}.${(source.file.name.split('.').pop() || 'mp4').replace(/[^a-z0-9]/gi, '')}`
         try {
-          setStage(`Memuat ${source.file.name} ke memori pemrosesan…`, Math.max(2, Math.ceil(source.file.size / (30 * 1024 * 1024))))
+          setStage(`Memuat ${source.file.name} ke mesin video…`, Math.max(2, Math.ceil(source.file.size / (30 * 1024 * 1024))))
           await engine.writeFile(inputName, source.data)
+          // Drop the duplicate JavaScript copy immediately; FFmpeg now owns the working input.
+          source.data.fill(0)
+          setSources(old => old.map(item => item.id === source.id ? { ...item, data: new Uint8Array(0) } : item))
+          const sourceCues = includeSubtitles ? await transcribeSource(source, engine, inputName, message => setStage('Subtitle AI · ' + message, Math.max(15, Math.ceil(source.duration * 1.5)))) : []
+          if (cancelRequested.current) break
           const count = mode === 'duration' ? Math.ceil(source.duration / Math.max(1, splitSeconds)) : Math.max(1, Math.min(500, splitCount))
           const length = mode === 'duration' ? Math.max(1, splitSeconds) : source.duration / count
           for (let part = 0; part < count; part++) {
@@ -642,7 +657,7 @@ export default function App() {
         <span className={`codec-state codec-${webCodecsStatus}`}>{webCodecsStatus === 'checking' ? 'Memeriksa dukungan H.264…' : webCodecsStatus === 'supported' ? 'Encoder H.264 tersedia di browser' : webCodecsStatus === 'unsupported' ? 'Encoder H.264 WebCodecs tidak tersedia' : 'Pemeriksaan encoder gagal di browser ini'}</span>
         <small>{webCodecsStatus === 'supported' ? 'Browser melaporkan konfigurasi H.264 720p dapat digunakan. Ini belum membuktikan akselerasi hardware aktif; ekspor tetap memakai FFmpeg sampai jalur muxing MP4 WebCodecs selesai dibuat.' : 'FFmpeg.wasm tetap menjadi mesin ekspor utama agar pemrosesan tetap kompatibel.'}</small>
       </div>
-      <div className={`device-advice device-${deviceProfile.tier}`}><b>{deviceProfile.label}</b><span>{deviceProfile.memory !== null ? `RAM browser: sekitar ${deviceProfile.memory} GB` : 'RAM: tidak dilaporkan browser'} · {deviceProfile.cores !== null ? `${deviceProfile.cores} core CPU terdeteksi` : 'Jumlah core CPU tidak dilaporkan'}</span><small>{deviceProfile.tier === 'hemat' ? 'Untuk menghindari kehabisan memori, proses satu video berukuran besar dalam satu sesi dan pilih Original tanpa subtitle jika mengutamakan kecepatan.' : deviceProfile.tier === 'tinggi' ? 'Perangkat terdeteksi memiliki kapasitas relatif tinggi. Render resolusi tinggi tetap bergantung pada codec dan suhu perangkat.' : 'Profil ini perkiraan karena browser membatasi informasi perangkat. Gunakan Original tanpa subtitle untuk pemotongan tercepat.'}</small></div>
+      <div className={`device-advice device-${deviceProfile.tier}`}><b>{deviceProfile.label}</b><span>{deviceProfile.memory !== null ? `RAM browser: sekitar ${deviceProfile.memory} GB` : 'RAM: tidak dilaporkan browser'} · {deviceProfile.cores !== null ? `${deviceProfile.cores} core CPU terdeteksi` : 'Jumlah core CPU tidak dilaporkan'}</span><small>{deviceProfile.tier === 'hemat' ? 'Batas file sekitar 350 MB. Proses satu video, gunakan Original tanpa subtitle, dan tutup tab lain.' : deviceProfile.tier === 'tinggi' ? 'Batas file sekitar 1.2 GB. Video besar tetap memerlukan RAM tambahan saat render dan ekspor.' : 'Batas file sekitar 650 MB. Proses video satu per satu dan gunakan Original tanpa subtitle untuk mengurangi beban memori.'} Setelah file dimuat ke FFmpeg, salinan sementara di JavaScript dilepas untuk mengurangi penggunaan RAM.</small></div>
       {(busy || progress > 0) && <div className="progress-wrap"><div className="progress-label"><span>{status}{busy ? ` · Klip ${completedJobs}/${totalJobsState} selesai · Berjalan ${formatElapsed(elapsedSeconds)}${etaSeconds !== null ? ` · Estimasi tahap ini ${formatEta(etaSeconds)}` : ' · Menghitung estimasi tahap…'}` : elapsedSeconds > 0 ? ` · ${completedJobs}/${totalJobsState} klip · Waktu proses ${formatElapsed(elapsedSeconds)}` : ''}</span><b>{progress}%</b></div><div className="progress-track"><div style={{width: progress + '%'}}/></div></div>}
       {error && <div className="error-box">{error}</div>}
       {!error && <p className="status-message">{status}</p>}
