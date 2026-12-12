@@ -1,13 +1,11 @@
 import { useMemo, useRef, useState } from 'react'
 import { FFmpeg } from '@ffmpeg/ffmpeg'
-import { toBlobURL } from '@ffmpeg/util'
 import { pipeline } from '@huggingface/transformers'
 
 type Source = { id: string; file: File; duration: number }
 type Output = { id: string; name: string; url: string; size: number; source: string; part: number; total: number; kind?: 'video' | 'subtitle' }
 type SubtitleCue = { start: number; end: number; text: string }
 let whisperPipeline: any = null
-const CORE = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd'
 
 function timecode(value: number) {
   const s = Math.max(0, Math.floor(value))
@@ -66,21 +64,12 @@ export default function App() {
     engine.on('progress', ({ progress: value }) => setProgress(Math.max(0, Math.min(100, Math.round(value * 100)))))
     setStatus('Mengunduh mesin FFmpeg ke browser (sekali saja)…')
     try {
-      const cdns = [CORE, 'https://unpkg.com/@ffmpeg/core@0.12.10/dist/umd']
-      let loaded = false
-      let lastError: unknown
-      for (const base of cdns) {
-        try {
-          setStatus('Memuat mesin video…')
-          await engine.load({
-            coreURL: await toBlobURL(`${base}/ffmpeg-core.js`, 'text/javascript'),
-            wasmURL: await toBlobURL(`${base}/ffmpeg-core.wasm`, 'application/wasm'),
-          })
-          loaded = true
-          break
-        } catch (err) { lastError = err }
-      }
-      if (!loaded) throw new Error('Mesin FFmpeg gagal dimuat dari CDN. Periksa koneksi internet, lalu muat ulang halaman. Detail: ' + (lastError instanceof Error ? lastError.message : String(lastError)))
+      setStatus('Memuat mesin video dari server aplikasi…')
+      const assetBase = new URL(`${import.meta.env.BASE_URL}ffmpeg/`, window.location.href)
+      await engine.load({
+        coreURL: new URL('ffmpeg-core.js', assetBase).href,
+        wasmURL: new URL('ffmpeg-core.wasm', assetBase).href,
+      })
       ffmpeg.current = engine
       setReady(true)
       return engine
