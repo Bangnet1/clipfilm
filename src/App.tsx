@@ -213,7 +213,7 @@ export default function App() {
     const measured: Source[] = []
     const memoryBytes = (deviceProfile.memory ?? 4) * 1024 * 1024 * 1024
     const safeFileLimit = deviceProfile.tier === 'hemat' ? 350 : deviceProfile.tier === 'tinggi' ? 1200 : 650
-    const safeTotalLimit = Math.min(safeFileLimit, Math.floor(memoryBytes / (1024 * 1024 * 3.5)))
+    const safeTotalLimit = Math.max(200, Math.min(safeFileLimit, Math.floor(memoryBytes / (1024 * 1024 * 3.5))))
     for (const file of accepted) {
       try {
         if (file.size > safeTotalLimit * 1024 * 1024) {
@@ -394,7 +394,6 @@ export default function App() {
   async function transcribeSource(source: Source, engine: FFmpeg, inputName: string, onStatus?: (message: string) => void): Promise<SubtitleCue[]> {
     const cached = subtitleCache.get(source.id)
     if (cached) { onStatus?.('Menggunakan hasil transkripsi yang tersimpan…'); return cached }
-    const extension = (source.file.name.split('.').pop() || 'mp4').replace(/[^a-z0-9]/gi, '')
     const audioName = 'audio_' + source.id + '.wav'
     try {
       onStatus?.('Mengekstrak audio dari ' + source.file.name + '… (estimasi berdasarkan durasi video)')
