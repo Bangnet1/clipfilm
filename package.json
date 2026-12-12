@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@ffmpeg/ffmpeg": "^0.12.15",
+    "@ffmpeg/core": "0.12.10",
     "@ffmpeg/util": "^0.12.2",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
