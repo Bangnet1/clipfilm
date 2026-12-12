@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { FFmpeg } from '@ffmpeg/ffmpeg'
 import { pipeline } from '@huggingface/transformers'
 
@@ -26,6 +26,10 @@ export default function App() {
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState(0)
   const [status, setStatus] = useState('Pilih video untuk mulai mengedit.')
+  const [etaSeconds, setEtaSeconds] = useState<number | null>(null)
+  const etaDeadline = useRef<number | null>(null)
+  const stageStarted = useRef<number>(0)
+  const stageEstimate = useRef<number>(0)
   const [error, setError] = useState('')
   const [subtitles, setSubtitles] = useState<SubtitleCue[]>([])
   const [subtitleBusy, setSubtitleBusy] = useState(false)
@@ -37,6 +41,29 @@ export default function App() {
   const [subtitlePosition, setSubtitlePosition] = useState<'top' | 'middle' | 'bottom'>('bottom')
   const [subtitlePreviewText, setSubtitlePreviewText] = useState('Ini contoh tampilan subtitle pada video Anda.')
   const [subtitleStatus, setSubtitleStatus] = useState('Pilih video untuk membuat subtitle Bahasa Indonesia.')
+
+  function setStage(message: string, estimateSeconds: number | null = null) {
+    setStatus(message)
+    stageStarted.current = Date.now()
+    stageEstimate.current = estimateSeconds || 0
+    etaDeadline.current = estimateSeconds && estimateSeconds > 0 ? Date.now() + estimateSeconds * 1000 : null
+    setEtaSeconds(estimateSeconds && estimateSeconds > 0 ? estimateSeconds : null)
+  }
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (etaDeadline.current) setEtaSeconds(Math.max(0, Math.ceil((etaDeadline.current - Date.now()) / 1000)))
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  function formatEta(seconds: number) {
+    const value = Math.max(0, seconds)
+    if (value < 60) return `${value} detik`
+    const minutes = Math.floor(value / 60)
+    const rest = value % 60
+    return rest ? `${minutes} menit ${rest} detik` : `${minutes} menit`
+  }
 
   const totalDuration = useMemo(() => sources.reduce((sum, item) => sum + item.duration, 0), [sources])
   const totalSize = useMemo(() => sources.reduce((sum, item) => sum + item.file.size, 0), [sources])
@@ -81,9 +108,9 @@ export default function App() {
       if (message.includes('frame=') || message.includes('time=')) setStatus('Mesin video sedang memproses klip…')
     })
     engine.on('progress', ({ progress: value }) => setProgress(Math.max(0, Math.min(100, Math.round(value * 100)))))
-    setStatus('Memuat mesin FFmpeg lokal dari server aplikasi…')
+    setStage('Memuat mesin FFmpeg lokal dari server aplikasi…', 25)
     try {
-      setStatus('Memuat mesin video dari server aplikasi…')
+      setStage('Memuat mesin video dari server aplikasi…', 20)
       const assetBase = new URL(`${import.meta.env.BASE_URL}ffmpeg/`, window.location.href)
       const coreURL = new URL('ffmpeg-core.js', assetBase).href
       const wasmURL = new URL('ffmpeg-core.wasm', assetBase).href
@@ -96,7 +123,7 @@ export default function App() {
       const coreType = coreCheck.headers.get('content-type') || ''
       if (!coreType.includes('javascript') && !coreType.includes('ecmascript')) throw new Error(`Tipe file FFmpeg core tidak sesuai: ${coreType || 'tidak diketahui'}`)
       const classWorkerURL = new URL('worker/worker.js', assetBase).href
-      setStatus('Menyiapkan Web Worker FFmpeg…')
+      setStage('Menyiapkan Web Worker FFmpeg…', 20)
       let loadTimer: number | undefined
       try {
         await Promise.race([
@@ -204,7 +231,7 @@ export default function App() {
     const inputName = 'whisper_' + source.id + '.' + extension
     const audioName = 'audio_' + source.id + '.wav'
     try {
-      onStatus?.('Mengekstrak audio dari ' + source.file.name + '…')
+      onStatus?.('Mengekstrak audio dari ' + source.file.name + '… (estimasi berdasarkan durasi video)')
       await engine.writeFile(inputName, source.data.slice())
       const exitCode = await engine.exec(['-i', inputName, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-f', 'wav', audioName])
       if (exitCode !== 0) throw new Error('FFmpeg tidak dapat mengekstrak audio. Pastikan video memiliki audio dan formatnya didukung.')
@@ -247,9 +274,10 @@ export default function App() {
       const cues = await transcribeSource(sources[0], engine, setSubtitleStatus)
       setSubtitles(cues)
       setSubtitleStatus('Selesai: ' + cues.length + ' segmen subtitle dibuat dari ' + sources[0].file.name + '.')
+      setEtaSeconds(null); etaDeadline.current = null
     } catch (err) {
       setSubtitleStatus(err instanceof Error ? err.message : String(err))
-    } finally { setSubtitleBusy(false) }
+    } finally { setSubtitleBusy(false); setEtaSeconds(null); etaDeadline.current = null }
   }
 
   function downloadSrt() {
@@ -261,6 +289,7 @@ export default function App() {
   async function runSplit() {
     if (!sources.length || busy) return
     setBusy(true); setError(''); setProgress(0); setOutputs([])
+    setStage('Menyiapkan antrean video…', Math.max(10, Math.ceil(totalDuration * (includeSubtitles ? 2.5 : renderMode === 'fast' ? 0.08 : 1.2))))
     const created: Output[] = []
     try {
       const engine = await loadEngine()
@@ -268,9 +297,9 @@ export default function App() {
       const totalJobs = sources.reduce((sum, source) => sum + (mode === 'duration' ? Math.ceil(source.duration / Math.max(1, splitSeconds)) : Math.max(1, Math.min(500, splitCount))), 0)
       for (let sourceIndex = 0; sourceIndex < sources.length; sourceIndex++) {
         const source = sources[sourceIndex]
-        const sourceCues = includeSubtitles ? await transcribeSource(source, engine, message => setStatus('Subtitle AI · ' + message)) : []
+        const sourceCues = includeSubtitles ? await transcribeSource(source, engine, message => setStage('Subtitle AI · ' + message, Math.max(15, Math.ceil(source.duration * 1.5)))) : []
         const inputName = `input_${sourceIndex}.${(source.file.name.split('.').pop() || 'mp4').replace(/[^a-z0-9]/gi, '')}`
-        setStatus(`Memuat ${source.file.name} ke memori pemrosesan…`)
+        setStage(`Memuat ${source.file.name} ke memori pemrosesan…`, Math.max(2, Math.ceil(source.file.size / (30 * 1024 * 1024))))
         await engine.writeFile(inputName, source.data.slice())
         const count = mode === 'duration' ? Math.ceil(source.duration / Math.max(1, splitSeconds)) : Math.max(1, Math.min(500, splitCount))
         const length = mode === 'duration' ? Math.max(1, splitSeconds) : source.duration / count
@@ -299,14 +328,14 @@ export default function App() {
           if (!subtitlesBurned) {
             let exitCode: number
             if (renderMode === 'fast') {
-              setStatus(`⚡ Memotong tanpa render ulang · Part ${part + 1}/${count}`)
+              setStage(`⚡ Memotong tanpa render ulang · Part ${part + 1}/${count}`, Math.max(2, Math.ceil(duration * 0.08)))
               exitCode = await engine.exec(fastArgs)
               if (exitCode !== 0) {
-                setStatus('Format sumber tidak mendukung pemotongan cepat. Beralih ke render kompatibel…')
+                setStage('Format sumber tidak mendukung pemotongan cepat. Beralih ke render kompatibel…', Math.max(8, Math.ceil(duration * 1.2)))
                 exitCode = await engine.exec(preciseArgs)
               }
             } else {
-              setStatus(`Merender ulang untuk potongan lebih presisi · Part ${part + 1}/${count}`)
+              setStage(`Merender ulang untuk potongan lebih presisi · Part ${part + 1}/${count}`, Math.max(8, Math.ceil(duration * 1.2)))
               exitCode = await engine.exec(preciseArgs)
             }
             if (exitCode !== 0) throw new Error(`FFmpeg gagal membuat ${outputName}. Coba mode Super cepat atau gunakan video MP4 H.264.`)
@@ -321,13 +350,13 @@ export default function App() {
         await engine.deleteFile(inputName)
       }
       setProgress(100)
-      setStatus(`Selesai! ${created.length} klip berhasil dibuat. Unduh video dan file subtitle SRT yang tersedia dari daftar hasil.`)
+      setStage(`Selesai! ${created.length} klip berhasil dibuat.`, null)
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Terjadi kesalahan saat memproses video.'
       setError(message)
-      setStatus('Pemrosesan berhenti. Hasil yang sudah selesai tetap tersedia di bawah.')
+      setStage('Pemrosesan berhenti. Hasil yang sudah selesai tetap tersedia di bawah.', null)
     } finally {
-      setBusy(false)
+      setBusy(false); setEtaSeconds(null); etaDeadline.current = null
     }
   }
 
@@ -392,7 +421,7 @@ export default function App() {
         <small className="hint">Saat subtitle aktif, aplikasi harus merender ulang video agar teks tertanam. Proses lebih lama daripada Super cepat.</small>
       </div>}
       <div className="engine-status"><span className={ready ? 'status-dot ready' : 'status-dot'} />{ready ? 'Mesin video siap di perangkat' : 'Mesin video akan dimuat saat pertama digunakan'}</div>
-      {(busy || progress > 0) && <div className="progress-wrap"><div className="progress-label"><span>{status}</span><b>{progress}%</b></div><div className="progress-track"><div style={{width: progress + '%'}}/></div></div>}
+      {(busy || progress > 0) && <div className="progress-wrap"><div className="progress-label"><span>{status}{etaSeconds !== null ? ` · Estimasi selesai ${formatEta(etaSeconds)} lagi` : busy ? " · Menghitung estimasi…" : ""}</span><b>{progress}%</b></div><div className="progress-track"><div style={{width: progress + '%'}}/></div></div>}
       {error && <div className="error-box">{error}</div>}
       {!error && <p className="status-message">{status}</p>}
     </section>
