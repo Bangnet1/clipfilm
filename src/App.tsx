@@ -24,13 +24,16 @@ function crc32(bytes: Uint8Array) {
   }
   return (crc ^ 0xffffffff) >>> 0
 }
-async function buildZip(files: Output[]) {
+async function buildZip(files: Output[], onProgress?: (percent: number, current: number, total: number) => void) {
   const encoder = new TextEncoder()
   const localParts: Uint8Array[] = []
   const centralParts: Uint8Array[] = []
   const usedNames = new Set<string>()
   let offset = 0
   const now = new Date()
+  const totalBytes = files.reduce((sum, file) => sum + file.size, 0)
+  let processedBytes = 0
+  onProgress?.(0, 0, totalBytes)
   const dosTime = (now.getHours() << 11) | (now.getMinutes() << 5) | Math.floor(now.getSeconds() / 2)
   const dosDate = ((Math.max(1980, now.getFullYear()) - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate()
   const put16 = (view: DataView, at: number, value: number) => view.setUint16(at, value, true)
@@ -46,6 +49,8 @@ async function buildZip(files: Output[]) {
     usedNames.add(path.toLowerCase())
     const nameBytes = encoder.encode(path)
     const data = new Uint8Array(await (await fetch(file.url)).arrayBuffer())
+    processedBytes += data.length
+    onProgress?.(totalBytes ? Math.min(99, Math.round(processedBytes / totalBytes * 100)) : 99, processedBytes, totalBytes)
     const crc = crc32(data)
     const local = new Uint8Array(30 + nameBytes.length)
     const lv = new DataView(local.buffer)
@@ -71,7 +76,9 @@ async function buildZip(files: Output[]) {
   put32(ev, 0, 0x06054b50); put16(ev, 4, 0); put16(ev, 6, 0)
   put16(ev, 8, files.length); put16(ev, 10, files.length)
   put32(ev, 12, centralSize); put32(ev, 16, offset); put16(ev, 20, 0)
-  return new Blob([...localParts, ...centralParts, end], { type: 'application/zip' })
+  const archive = new Blob([...localParts, ...centralParts, end], { type: 'application/zip' })
+  onProgress?.(100, totalBytes, totalBytes)
+  return archive
 }
 
 export default function App() {
@@ -83,6 +90,9 @@ export default function App() {
   const [outputs, setOutputs] = useState<Output[]>([])
   const [selectedOutputIds, setSelectedOutputIds] = useState<string[]>([])
   const [zipBusy, setZipBusy] = useState(false)
+  const [zipProgress, setZipProgress] = useState(0)
+  const [zipProgressBytes, setZipProgressBytes] = useState(0)
+  const [zipTotalBytes, setZipTotalBytes] = useState(0)
   const [zipError, setZipError] = useState('')
   const [mode, setMode] = useState<'duration' | 'count'>('duration')
   const [splitSeconds, setSplitSeconds] = useState(60)
@@ -411,9 +421,11 @@ export default function App() {
 
   async function downloadZip(items: Output[], label: string) {
     if (!items.length || zipBusy) return
-    setZipBusy(true); setZipError('')
+    setZipBusy(true); setZipError(''); setZipProgress(0)
+    const totalBytes = items.reduce((sum, item) => sum + item.size, 0)
+    setZipTotalBytes(totalBytes); setZipProgressBytes(0)
     try {
-      const zip = await buildZip(items)
+      const zip = await buildZip(items, (percent, current) => { setZipProgress(percent); setZipProgressBytes(current) })
       const url = URL.createObjectURL(zip)
       const anchor = document.createElement('a')
       anchor.href = url
@@ -623,6 +635,7 @@ export default function App() {
     {outputs.length > 0 && <section className="workspace results">
       <div className="section-heading"><div><span className="step">03</span><h2>Hasil split</h2></div><span className="result-count">{outputs.length} klip · {(outputs.reduce((sum, item) => sum + item.size, 0) / 1024 / 1024).toFixed(1)} MB</span></div>
       <div className="download-toolbar">
+        {zipBusy && <div className="zip-progress"><div className="zip-progress-label"><span>Membuat arsip ZIP · {(zipProgressBytes / 1024 / 1024).toFixed(1)} / {(zipTotalBytes / 1024 / 1024).toFixed(1)} MB</span><b>{zipProgress}%</b></div><div className="progress-track"><div style={{width: zipProgress + '%'}}/></div><small>Menyiapkan file langsung di perangkat. Jangan tutup halaman sampai unduhan dimulai.</small></div>}
         <label className="select-all"><input type="checkbox" checked={outputs.length > 0 && selectedOutputIds.length === outputs.length} onChange={event => setSelectedOutputIds(event.target.checked ? outputs.map(item => item.id) : [])}/> Pilih semua ({selectedOutputIds.length}/{outputs.length})</label>
         <div className="zip-actions">
           <button type="button" className="zip-btn secondary" onClick={() => downloadZip(outputs.filter(item => selectedOutputIds.includes(item.id)), 'Terpilih')} disabled={!selectedOutputIds.length || zipBusy}>{zipBusy ? 'Menyiapkan ZIP…' : '↓ ZIP terpilih (' + selectedOutputIds.length + ')'}</button>
