@@ -168,9 +168,9 @@ export default function App() {
     return new Uint8Array(await blob.arrayBuffer()) as Uint8Array<ArrayBuffer>
   }
 
-  async function burnSubtitles(engine: FFmpeg, inputName: string, outputName: string, source: Source, start: number, duration: number, cues: SubtitleCue[]) {
+  async function burnSubtitles(engine: FFmpeg, inputName: string, outputName: string, source: Source, start: number, duration: number, cues: SubtitleCue[]): Promise<boolean> {
     const active = cues.filter(cue => cue.end > start && cue.start < start + duration)
-    if (!active.length) throw new Error('Tidak ada teks subtitle pada bagian klip ini.')
+    if (!active.length) return false
     const args: string[] = ['-i', inputName]
     const overlays: string[] = []
     for (let index = 0; index < active.length; index++) {
@@ -186,15 +186,15 @@ export default function App() {
       let filter = `${inputLabel}format=rgba`
       if (subtitleAnimation === 'fade') filter += ',fade=t=in:st=0:d=0.18:alpha=1,fade=t=out:st=' + Math.max(0, localEnd - localStart - 0.18).toFixed(3) + ':d=0.18:alpha=1'
       if (subtitleAnimation === 'pop') filter += `,scale=w='iw*(0.88+0.12*min(1,t/0.18))':h='ih*(0.88+0.12*min(1,t/0.18))':eval=frame`
-      filter += `[ov${index}];[v${index === 0 ? '0' : index - 1}][ov${index}]overlay=x=(W-w)/2:y=${y}:enable='between(t,${localStart.toFixed(3)},${localEnd.toFixed(3)})'${outputLabel}`
+      filter += `[ov${index}];${index === 0 ? '[0:v]' : `[sub${index - 1}]`}[ov${index}]overlay=x=(W-w)/2:y=${y}:enable='between(t,${localStart.toFixed(3)},${localEnd.toFixed(3)})'${outputLabel}`
       overlays.push(filter)
-      await engine.deleteFile(imageName).catch(() => {})
     }
     const graph = overlays.join(';')
     args.push('-filter_complex', graph, '-map', `[sub${active.length - 1}]`, '-map', '0:a?', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '23', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', outputName)
     const code = await engine.exec(args)
     for (let index = 0; index < active.length; index++) await engine.deleteFile(`subtitle_${index}.png`).catch(() => {})
     if (code !== 0) throw new Error('Gagal menempelkan subtitle. Periksa format video atau kurangi jumlah segmen subtitle.')
+    return true
   }
 
 
@@ -292,10 +292,10 @@ export default function App() {
             '-crf', '23', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart',
             '-avoid_negative_ts', 'make_zero', outputName,
           ]
-          if (includeSubtitles && sourceCues.length) {
-            setStatus(`Menempelkan subtitle ke video · Part ${part + 1}/${count}`)
-            await burnSubtitles(engine, inputName, outputName, source, start, duration, sourceCues)
-          } else {
+          const subtitlesBurned = includeSubtitles && sourceCues.length
+            ? (setStatus(`Menempelkan subtitle ke video · Part ${part + 1}/${count}`), await burnSubtitles(engine, inputName, outputName, source, start, duration, sourceCues))
+            : false
+          if (!subtitlesBurned) {
             let exitCode: number
             if (renderMode === 'fast') {
               setStatus(`⚡ Memotong tanpa render ulang · Part ${part + 1}/${count}`)
