@@ -25,34 +25,15 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install
-      - name: Patch FFmpeg dynamic core import for Vite workers
-        run: |
-          node --input-type=module <<'NODE'
-          import fs from 'node:fs';
-          import path from 'node:path';
-          const root = 'node_modules/@ffmpeg/ffmpeg/dist';
-          const candidates = ['esm/worker.js', 'umd/worker.js'].map(p => path.join(root, p));
-          let patched = 0;
-          for (const file of candidates) {
-            if (!fs.existsSync(file)) continue;
-            const source = fs.readFileSync(file, 'utf8');
-            const needle = '/* @vite-ignore */ _coreURL';
-            if (source.includes(needle)) {
-              fs.writeFileSync(file, source.replace(needle, '/* webpackIgnore: true */ /* @vite-ignore */ _coreURL'));
-              patched++;
-              console.log('Patched dynamic import:', file);
-            } else {
-              console.log('No matching dynamic import in:', file);
-            }
-          }
-          if (!patched) throw new Error('Could not patch FFmpeg worker dynamic import; package layout/version changed.');
-          NODE
       - name: Prepare local FFmpeg assets
         run: |
-          mkdir -p public/ffmpeg
+          mkdir -p public/ffmpeg public/ffmpeg/worker
           cp node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.js public/ffmpeg/
           cp node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.wasm public/ffmpeg/
-          if [ -f node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.worker.js ]; then cp node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.worker.js public/ffmpeg/; fi
+          cp node_modules/@ffmpeg/ffmpeg/dist/esm/*.js public/ffmpeg/worker/
+          test -s public/ffmpeg/worker/worker.js
+          test -s public/ffmpeg/worker/const.js
+          test -s public/ffmpeg/worker/errors.js
       - name: Build
         run: npm run build
       - name: Setup Pages
