@@ -88,6 +88,7 @@ export default function App() {
   const cancelRequested = useRef(false)
   const [sources, setSources] = useState<Source[]>([])
   const [outputs, setOutputs] = useState<Output[]>([])
+  const [previewOutput, setPreviewOutput] = useState<Output | null>(null)
   const [selectedOutputIds, setSelectedOutputIds] = useState<string[]>([])
   const [zipBusy, setZipBusy] = useState(false)
   const [zipProgress, setZipProgress] = useState(0)
@@ -642,10 +643,11 @@ export default function App() {
           <button type="button" className="zip-btn" onClick={() => downloadZip(outputs, 'Semua')} disabled={zipBusy}>{zipBusy ? 'Menyiapkan ZIP…' : '↓ Unduh semua ZIP'}</button>
         </div>
       </div>
-      {outputs.map(output => <div className="result-row" key={output.id}><label className="result-select" aria-label={'Pilih ' + output.name}><input type="checkbox" checked={selectedOutputIds.includes(output.id)} onChange={event => setSelectedOutputIds(old => event.target.checked ? [...old, output.id] : old.filter(id => id !== output.id))}/></label><div className="result-play">▶</div><div className="file-info"><strong>{output.name}</strong><small>{output.kind === 'subtitle' ? 'File subtitle SRT · ' : 'Video MP4 · '}{output.source} · Part {output.part}/{output.total} · {(output.size / 1024 / 1024).toFixed(1)} MB</small></div><a className="download-btn" href={output.url} download={output.name} aria-label={'Unduh ' + output.name}>↓</a></div>)}
+      {outputs.map(output => <div className="result-row" key={output.id}><label className="result-select" aria-label={'Pilih ' + output.name}><input type="checkbox" checked={selectedOutputIds.includes(output.id)} onChange={event => setSelectedOutputIds(old => event.target.checked ? [...old, output.id] : old.filter(id => id !== output.id))}/></label><button type="button" className="result-play" onClick={() => setPreviewOutput(output)} aria-label={'Pratinjau ' + output.name}>▶</button><div className="file-info"><strong>{output.name}</strong><small>{output.kind === 'subtitle' ? 'File subtitle SRT · ' : 'Video MP4 · '}{output.source} · Part {output.part}/{output.total} · {(output.size / 1024 / 1024).toFixed(1)} MB</small></div><a className="download-btn" href={output.url} download={output.name} aria-label={'Unduh ' + output.name}>↓</a></div>)}
       {zipError && <div className="error-box">{zipError}</div>}
       <p className="hint">ZIP dibuat langsung di perangkat tanpa mengunggah video. File di dalam ZIP dikelompokkan berdasarkan nama video sumber. Unduh satu per satu tetap tersedia.</p>
     </section>}
+    {previewOutput && <div className="preview-modal" role="dialog" aria-modal="true" aria-label="Pratinjau video" onMouseDown={event => { if (event.target === event.currentTarget) setPreviewOutput(null) }}><div className="preview-dialog"><div className="preview-dialog-head"><div><b>Pratinjau klip</b><small>{previewOutput.name}</small></div><button type="button" className="preview-close" onClick={() => setPreviewOutput(null)} aria-label="Tutup pratinjau">×</button></div><video key={previewOutput.id} className="output-video" src={previewOutput.url} controls playsInline preload="metadata">Browser Anda tidak mendukung pemutar video.</video><div className="preview-dialog-foot"><span>{(previewOutput.size / 1024 / 1024).toFixed(1)} MB · MP4</span><a className="download-btn" href={previewOutput.url} download={previewOutput.name}>↓ Unduh klip</a></div></div></div>}
     <section className="features">
       <div><span>01</span><strong>Split berurutan</strong><small>Durasi custom atau jumlah klip.</small></div>
       <div><span>02</span><strong>Batch video</strong><small>Antrean diproses satu per satu.</small></div>
