@@ -4,7 +4,7 @@ import { toBlobURL } from '@ffmpeg/util'
 import { pipeline } from '@huggingface/transformers'
 
 type Source = { id: string; file: File; duration: number }
-type Output = { id: string; name: string; url: string; size: number; source: string; part: number; total: number }
+type Output = { id: string; name: string; url: string; size: number; source: string; part: number; total: number; kind?: 'video' | 'subtitle' }
 type SubtitleCue = { start: number; end: number; text: string }
 let whisperPipeline: any = null
 const CORE = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd'
@@ -30,6 +30,7 @@ export default function App() {
   const [error, setError] = useState('')
   const [subtitles, setSubtitles] = useState<SubtitleCue[]>([])
   const [subtitleBusy, setSubtitleBusy] = useState(false)
+  const [includeSubtitles, setIncludeSubtitles] = useState(false)
   const [subtitleStatus, setSubtitleStatus] = useState('Pilih video untuk membuat subtitle Bahasa Indonesia.')
 
   const totalDuration = useMemo(() => sources.reduce((sum, item) => sum + item.duration, 0), [sources])
@@ -112,7 +113,7 @@ export default function App() {
 
   function downloadSrt() {
     if (!subtitles.length) return
-    const content = subtitles.map((cue, index) => String(index + 1) + '\\n' + srtTime(cue.start) + ' --> ' + srtTime(cue.end) + '\\n' + cue.text).join('\\n\\n')
+    const content = subtitles.map((cue, index) => String(index + 1) + '\n' + srtTime(cue.start) + ' --> ' + srtTime(cue.end) + '\n' + cue.text).join('\n\n')
     const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }))
     const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'AutoSplit_Subtitle_ID.srt'; anchor.click(); URL.revokeObjectURL(url)
   }
@@ -155,7 +156,7 @@ export default function App() {
         await engine.deleteFile(inputName)
       }
       setProgress(100)
-      setStatus(`Selesai! ${created.length} klip berhasil dibuat. Unduh satu per satu dari daftar hasil.`)
+      setStatus(`Selesai! ${created.length} klip berhasil dibuat. Unduh video dan file subtitle SRT yang tersedia dari daftar hasil.`)
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Terjadi kesalahan saat memproses video.'
       setError(message)
@@ -192,7 +193,7 @@ export default function App() {
       {mode === 'duration' ? <div className="settings-card"><label>Durasi setiap klip</label><div className="duration-options">{[15,30,60,90,120].map(value => <button key={value} className={splitSeconds === value ? 'chosen' : ''} onClick={() => setSplitSeconds(value)}>{value}<small>detik</small></button>)}</div><div className="custom-field"><span>Atau isi durasi sendiri (detik)</span><input type="number" min="1" max="3600" value={splitSeconds} onChange={event => setSplitSeconds(Math.max(1, Math.min(3600, Number(event.target.value) || 1)))}/></div></div> : <div className="settings-card"><label>Jumlah klip per video</label><div className="count-control"><button onClick={() => setSplitCount(Math.max(1, splitCount - 1))}>−</button><strong>{splitCount}</strong><button onClick={() => setSplitCount(Math.min(500, splitCount + 1))}>+</button></div><small className="hint">Durasi dibagi rata. Maksimal 500 klip per video.</small></div>}
       <div className="output-note"><span>✦</span><p>Nama file dibuat otomatis: <b>NamaVideo_Part_01.mp4</b>, Part 02, dan seterusnya. Klip terakhir menyesuaikan sisa durasi.</p></div>
       <button className="primary-btn" onClick={runSplit} disabled={!sources.length || busy}>{busy ? <><span className="spinner"/> Memproses…</> : <>▶ &nbsp; Mulai Auto Split</>}</button>
-      <div className="engine-status"><span className={ready ? 'status-dot ready' : 'status-dot'} />{ready ? 'Mesin video siap di perangkat' : 'Mesin video akan dimuat saat pertama digunakan'}</div>
+      <label className="subtitle-toggle"><input type="checkbox" checked={includeSubtitles} onChange={event => setIncludeSubtitles(event.target.checked)} disabled={busy || subtitleBusy}/> <span><b>Sertakan subtitle otomatis</b><small>Opsional · Buat file SRT terpisah untuk setiap klip. Proses transkripsi membutuhkan waktu lebih lama.</small></span></label>\n      <div className="engine-status"><span className={ready ? 'status-dot ready' : 'status-dot'} />{ready ? 'Mesin video siap di perangkat' : 'Mesin video akan dimuat saat pertama digunakan'}</div>
       {(busy || progress > 0) && <div className="progress-wrap"><div className="progress-label"><span>{status}</span><b>{progress}%</b></div><div className="progress-track"><div style={{width: progress + '%'}}/></div></div>}
       {error && <div className="error-box">{error}</div>}
       {!error && <p className="status-message">{status}</p>}
@@ -205,8 +206,8 @@ export default function App() {
       {subtitles.length > 0 && <><div className="subtitle-toolbar"><span>{subtitles.length} segmen subtitle</span><button className="download-btn" onClick={downloadSrt}>↓ Unduh SRT</button></div><div className="subtitle-list">{subtitles.slice(0, 12).map((cue, index) => <div className="subtitle-cue" key={index}><small>{srtTime(cue.start)} – {srtTime(cue.end)}</small><span>{cue.text}</span></div>)}</div>{subtitles.length > 12 && <p className="hint">Menampilkan 12 segmen pertama. Semua segmen disertakan dalam file SRT.</p>}</>}
     </section>}
     {outputs.length > 0 && <section className="workspace results">
-      <div className="section-heading"><div><span className="step">03</span><h2>Hasil split</h2></div><span className="result-count">{outputs.length} klip</span></div>
-      {outputs.map(output => <div className="result-row" key={output.id}><div className="result-play">▶</div><div className="file-info"><strong>{output.name}</strong><small>{output.source} · Part {output.part}/{output.total} · {(output.size / 1024 / 1024).toFixed(1)} MB</small></div><a className="download-btn" href={output.url} download={output.name} aria-label={'Unduh ' + output.name}>↓</a></div>)}
+      <div className="section-heading"><div><span className="step">04</span><h2>Hasil split</h2></div><span className="result-count">{outputs.length} klip</span></div>
+      {outputs.map(output => <div className="result-row" key={output.id}><div className="result-play">▶</div><div className="file-info"><strong>{output.name}</strong><small>{output.kind === 'subtitle' ? 'File subtitle SRT · ' : 'Video MP4 · '}{output.source} · Part {output.part}/{output.total} · {(output.size / 1024 / 1024).toFixed(1)} MB</small></div><a className="download-btn" href={output.url} download={output.name} aria-label={'Unduh ' + output.name}>↓</a></div>)}
       <p className="hint">Simpan setiap klip ke perangkat. Untuk menjaga penggunaan RAM, hasil dibuat dan diunduh secara bertahap.</p>
     </section>}
     <section className="features">
