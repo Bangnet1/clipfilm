@@ -268,26 +268,6 @@ export default function App() {
     }
   }
 
-  async function createSubtitles() {
-    if (!sources.length || subtitleBusy) return
-    setSubtitleBusy(true); setSubtitles([]); setError('')
-    try {
-      const engine = await loadEngine()
-      const cues = await transcribeSource(sources[0], engine, setSubtitleStatus)
-      setSubtitles(cues)
-      setSubtitleStatus('Selesai: ' + cues.length + ' segmen subtitle dibuat dari ' + sources[0].file.name + '.')
-      setEtaSeconds(null); etaDeadline.current = null
-    } catch (err) {
-      setSubtitleStatus(err instanceof Error ? err.message : String(err))
-    } finally { setSubtitleBusy(false); setEtaSeconds(null); etaDeadline.current = null }
-  }
-
-  function downloadSrt() {
-    if (!subtitles.length) return
-    const content = subtitles.map((cue, index) => String(index + 1) + '\n' + srtTime(cue.start) + ' --> ' + srtTime(cue.end) + '\n' + cue.text).join('\n\n')
-    const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }))
-    const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'AutoSplit_Subtitle_ID.srt'; anchor.click(); URL.revokeObjectURL(url)
-  }
   async function runSplit() {
     if (!sources.length || busy) return
     setBusy(true); setError(''); setProgress(0); setOutputs([])
