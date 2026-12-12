@@ -1,9 +1,12 @@
 import { useMemo, useRef, useState } from 'react'
 import { FFmpeg } from '@ffmpeg/ffmpeg'
 import { toBlobURL } from '@ffmpeg/util'
+import { pipeline } from '@huggingface/transformers'
 
 type Source = { id: string; file: File; duration: number }
 type Output = { id: string; name: string; url: string; size: number; source: string; part: number; total: number }
+type SubtitleCue = { start: number; end: number; text: string }
+let whisperPipeline: any = null
 const CORE = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd'
 
 function timecode(value: number) {
@@ -25,6 +28,9 @@ export default function App() {
   const [progress, setProgress] = useState(0)
   const [status, setStatus] = useState('Pilih video untuk mulai mengedit.')
   const [error, setError] = useState('')
+  const [subtitles, setSubtitles] = useState<SubtitleCue[]>([])
+  const [subtitleBusy, setSubtitleBusy] = useState(false)
+  const [subtitleStatus, setSubtitleStatus] = useState('Pilih video untuk membuat subtitle Bahasa Indonesia.')
 
   const totalDuration = useMemo(() => sources.reduce((sum, item) => sum + item.duration, 0), [sources])
   const totalSize = useMemo(() => sources.reduce((sum, item) => sum + item.file.size, 0), [sources])
@@ -67,6 +73,49 @@ export default function App() {
     return engine
   }
 
+  function srtTime(value: number) { const ms = Math.max(0, Math.round(value * 1000)); const h = Math.floor(ms / 3600000); const m = Math.floor((ms % 3600000) / 60000); const s = Math.floor((ms % 60000) / 1000); const milli = ms % 1000; return [h,m,s].map(v => String(v).padStart(2,'0')).join(':') + ',' + String(milli).padStart(3,'0') }
+
+  async function createSubtitles() {
+    if (!sources.length || subtitleBusy) return
+    const source = sources[0]
+    setSubtitleBusy(true); setSubtitles([]); setError('')
+    try {
+      const engine = await loadEngine()
+      const extension = (source.file.name.split('.').pop() || 'mp4').replace(/[^a-z0-9]/gi, '')
+      const inputName = 'whisper_input.' + extension
+      const audioName = 'whisper_audio.wav'
+      setSubtitleStatus('Mengekstrak audio dari video…')
+      await engine.writeFile(inputName, new Uint8Array(await source.file.arrayBuffer()))
+      const exitCode = await engine.exec(['-i', inputName, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-f', 'wav', audioName])
+      if (exitCode !== 0) throw new Error('Audio video tidak dapat diekstrak.')
+      const wav = await engine.readFile(audioName) as Uint8Array
+      const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength)
+      const offset = 44
+      const sampleCount = Math.floor((wav.byteLength - offset) / 2)
+      const audio = new Float32Array(sampleCount)
+      for (let i = 0; i < sampleCount; i++) audio[i] = view.getInt16(offset + i * 2, true) / 32768
+      setSubtitleStatus('Memuat model Whisper lokal (pertama kali dapat memerlukan unduhan besar)…')
+      if (!whisperPipeline) whisperPipeline = await pipeline('automatic-speech-recognition', 'onnx-community/whisper-tiny', { dtype: 'q8' })
+      setSubtitleStatus('Whisper sedang mengenali ucapan Bahasa Indonesia…')
+      const result = await whisperPipeline(audio, { language: 'indonesian', task: 'transcribe', return_timestamps: 'chunk', chunk_length_s: 30, stride_length_s: 5 }) as { text?: string; chunks?: Array<{ timestamp?: [number | null, number | null]; text: string }> }
+      const chunks = (result.chunks || []).filter((chunk: {text:string}) => chunk.text && chunk.text.trim())
+      const cues: SubtitleCue[] = chunks.map((chunk: {timestamp?: [number|null,number|null];text:string}, index: number) => ({ start: Math.max(0, Number(chunk.timestamp?.[0] ?? index * 5)), end: Math.max(Number(chunk.timestamp?.[0] ?? index * 5) + 0.5, Number(chunk.timestamp?.[1] ?? Math.min(source.duration, (index + 1) * 5))), text: chunk.text.trim() }))
+      if (!cues.length && result.text?.trim()) cues.push({ start: 0, end: source.duration, text: result.text.trim() })
+      setSubtitles(cues)
+      setSubtitleStatus(cues.length ? 'Selesai: ' + cues.length + ' segmen subtitle dibuat dari ' + source.file.name + '.' : 'Tidak ditemukan ucapan yang dapat dikenali.')
+      await engine.deleteFile(audioName)
+      await engine.deleteFile(inputName)
+    } catch (err) {
+      setSubtitleStatus(err instanceof Error ? err.message : 'Gagal membuat subtitle.')
+    } finally { setSubtitleBusy(false) }
+  }
+
+  function downloadSrt() {
+    if (!subtitles.length) return
+    const content = subtitles.map((cue, index) => String(index + 1) + '\\n' + srtTime(cue.start) + ' --> ' + srtTime(cue.end) + '\\n' + cue.text).join('\\n\\n')
+    const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }))
+    const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'AutoSplit_Subtitle_ID.srt'; anchor.click(); URL.revokeObjectURL(url)
+  }
   async function runSplit() {
     if (!sources.length || busy) return
     setBusy(true); setError(''); setProgress(0); setOutputs([])
@@ -148,6 +197,13 @@ export default function App() {
       {error && <div className="error-box">{error}</div>}
       {!error && <p className="status-message">{status}</p>}
     </section>
+    {sources.length > 0 && <section className="workspace">
+      <div className="section-heading"><div><span className="step">03</span><h2>Subtitle AI</h2></div><span className="muted">Whisper · lokal</span></div>
+      <p className="hint">Buat transkripsi Bahasa Indonesia langsung di browser. Model Whisper diunduh saat pertama kali dipakai; file video tidak diunggah ke server.</p>
+      <button className="primary-btn" onClick={createSubtitles} disabled={subtitleBusy}>{subtitleBusy ? <><span className="spinner"/> Membuat subtitle…</> : "✦ Buat subtitle otomatis"}</button>
+      <p className="status-message">{subtitleStatus}</p>
+      {subtitles.length > 0 && <><div className="subtitle-toolbar"><span>{subtitles.length} segmen subtitle</span><button className="download-btn" onClick={downloadSrt}>↓ Unduh SRT</button></div><div className="subtitle-list">{subtitles.slice(0, 12).map((cue, index) => <div className="subtitle-cue" key={index}><small>{srtTime(cue.start)} – {srtTime(cue.end)}</small><span>{cue.text}</span></div>)}</div>{subtitles.length > 12 && <p className="hint">Menampilkan 12 segmen pertama. Semua segmen disertakan dalam file SRT.</p>}</>}
+    </section>}
     {outputs.length > 0 && <section className="workspace results">
       <div className="section-heading"><div><span className="step">03</span><h2>Hasil split</h2></div><span className="result-count">{outputs.length} klip</span></div>
       {outputs.map(output => <div className="result-row" key={output.id}><div className="result-play">▶</div><div className="file-info"><strong>{output.name}</strong><small>{output.source} · Part {output.part}/{output.total} · {(output.size / 1024 / 1024).toFixed(1)} MB</small></div><a className="download-btn" href={output.url} download={output.name} aria-label={'Unduh ' + output.name}>↓</a></div>)}
