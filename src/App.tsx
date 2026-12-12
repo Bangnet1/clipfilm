@@ -364,7 +364,7 @@ export default function App() {
             </div>
           </div>
           <div className={`subtitle-preview-frame ${subtitlePreviewFormat} position-${subtitlePosition}`}>
-            <div className={`subtitle-preview-caption template-${subtitleTemplate} font-${subtitleFont} animation-${subtitleAnimation}`} style={{ fontSize: `clamp(11px, ${subtitleSize / 2.5}px, 28px)` }}>{subtitlePreviewText || 'Tulis contoh teks subtitle…'}</div>
+            <div className={`subtitle-preview-caption template-${subtitleTemplate} font-${subtitleFont} animation-${subtitleAnimation}`} style={{ fontSize: `clamp(11px, ${subtitleSize * 0.55}px, 40px)` }}>{subtitlePreviewText || 'Tulis contoh teks subtitle…'}</div>
             <span className="preview-watermark">PREVIEW</span>
           </div>
           <label className="preview-text-label">Contoh teks subtitle
