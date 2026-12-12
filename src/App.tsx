@@ -35,6 +35,7 @@ export default function App() {
   const [subtitleSize, setSubtitleSize] = useState(42)
   const [subtitleAnimation, setSubtitleAnimation] = useState<'none' | 'fade' | 'pop'>('fade')
   const [subtitlePosition, setSubtitlePosition] = useState<'top' | 'middle' | 'bottom'>('bottom')
+  const [subtitlePreviewText, setSubtitlePreviewText] = useState('Ini contoh tampilan subtitle pada video Anda.')
   const [subtitleStatus, setSubtitleStatus] = useState('Pilih video untuk membuat subtitle Bahasa Indonesia.')
 
   const totalDuration = useMemo(() => sources.reduce((sum, item) => sum + item.duration, 0), [sources])
@@ -378,7 +379,16 @@ export default function App() {
           <label>Animasi<select value={subtitleAnimation} onChange={event => setSubtitleAnimation(event.target.value as typeof subtitleAnimation)} disabled={busy}><option value="none">Tanpa animasi</option><option value="fade">Fade In / Out</option><option value="pop">Pop</option></select></label>
           <label>Posisi<select value={subtitlePosition} onChange={event => setSubtitlePosition(event.target.value as typeof subtitlePosition)} disabled={busy}><option value="top">Atas</option><option value="middle">Tengah</option><option value="bottom">Bawah</option></select></label>
         </div>
-        <div className="subtitle-demo">Pratinjau subtitle video</div>
+        <div className="subtitle-preview-wrap">
+          <div className={`subtitle-preview-frame position-${subtitlePosition}`}>
+            <div className={`subtitle-preview-caption template-${subtitleTemplate} font-${subtitleFont} animation-${subtitleAnimation}`} style={{ fontSize: `clamp(11px, ${subtitleSize / 2.5}px, 28px)` }}>{subtitlePreviewText || 'Tulis contoh teks subtitle…'}</div>
+            <span className="preview-watermark">PREVIEW</span>
+          </div>
+          <label className="preview-text-label">Contoh teks subtitle
+            <input className="preview-text-input" value={subtitlePreviewText} onChange={event => setSubtitlePreviewText(event.target.value)} maxLength={120} placeholder="Ketik contoh subtitle…" disabled={busy}/>
+          </label>
+          <small className="hint">Pratinjau berubah langsung mengikuti template, font, ukuran, animasi, dan posisi yang dipilih. Ini simulasi tampilan; hasil akhir dirender ke video.</small>
+        </div>
         <small className="hint">Saat subtitle aktif, aplikasi harus merender ulang video agar teks tertanam. Proses lebih lama daripada Super cepat.</small>
       </div>}
       <div className="engine-status"><span className={ready ? 'status-dot ready' : 'status-dot'} />{ready ? 'Mesin video siap di perangkat' : 'Mesin video akan dimuat saat pertama digunakan'}</div>
