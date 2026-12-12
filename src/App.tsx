@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react'
 import { FFmpeg } from '@ffmpeg/ffmpeg'
 import { pipeline } from '@huggingface/transformers'
 
-type Source = { id: string; file: File; duration: number }
+type Source = { id: string; file: File; duration: number; data: Uint8Array<ArrayBuffer> }
 type Output = { id: string; name: string; url: string; size: number; source: string; part: number; total: number; kind?: 'video' | 'subtitle' }
 type SubtitleCue = { start: number; end: number; text: string }
 let whisperPipeline: any = null
@@ -40,15 +40,24 @@ export default function App() {
     const accepted = Array.from(list).filter(file => file.type.startsWith('video/'))
     const measured: Source[] = []
     for (const file of accepted) {
-      const url = URL.createObjectURL(file)
-      const duration = await new Promise<number>(resolve => {
-        const video = document.createElement('video')
-        video.preload = 'metadata'
-        video.onloadedmetadata = () => { URL.revokeObjectURL(url); resolve(Number.isFinite(video.duration) ? video.duration : 0) }
-        video.onerror = () => { URL.revokeObjectURL(url); resolve(0) }
-        video.src = url
-      })
-      if (duration > 0) measured.push({ id: crypto.randomUUID(), file, duration })
+      try {
+        // Android document providers can revoke the original file handle later.
+        // Copy bytes immediately while the picker grant is still active.
+        setStatus('Menyalin video ke memori aplikasi: ' + file.name + '…')
+        const data = new Uint8Array(await file.arrayBuffer())
+        const url = URL.createObjectURL(new Blob([data], { type: file.type || 'video/mp4' }))
+        const duration = await new Promise<number>(resolve => {
+          const video = document.createElement('video')
+          video.preload = 'metadata'
+          video.onloadedmetadata = () => { URL.revokeObjectURL(url); resolve(Number.isFinite(video.duration) ? video.duration : 0) }
+          video.onerror = () => { URL.revokeObjectURL(url); resolve(0) }
+          video.src = url
+        })
+        if (duration > 0) measured.push({ id: crypto.randomUUID(), file, duration, data })
+        else setError('Video tidak dapat dibaca atau durasinya tidak terdeteksi: ' + file.name)
+      } catch (err) {
+        setError('Gagal membaca video saat dipilih: ' + file.name + '. ' + (err instanceof Error ? err.message : String(err)))
+      }
     }
     setSources(old => [...old, ...measured])
     if (!measured.length) setError('Tidak ada video yang dapat dibaca. Coba format MP4, MOV, atau WebM.')
@@ -106,7 +115,7 @@ export default function App() {
     const audioName = 'audio_' + source.id + '.wav'
     try {
       onStatus?.('Mengekstrak audio dari ' + source.file.name + '…')
-      await engine.writeFile(inputName, new Uint8Array(await source.file.arrayBuffer()))
+      await engine.writeFile(inputName, source.data.slice())
       const exitCode = await engine.exec(['-i', inputName, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-f', 'wav', audioName])
       if (exitCode !== 0) throw new Error('FFmpeg tidak dapat mengekstrak audio. Pastikan video memiliki audio dan formatnya didukung.')
       const wav = await engine.readFile(audioName) as Uint8Array
