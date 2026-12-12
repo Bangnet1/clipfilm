@@ -114,6 +114,8 @@ export default function App() {
   const [progress, setProgress] = useState(0)
   const [status, setStatus] = useState('Pilih video untuk mulai mengedit.')
   const [etaSeconds, setEtaSeconds] = useState<number | null>(null)
+  const [elapsedSeconds, setElapsedSeconds] = useState(0)
+  const processStartedAt = useRef<number | null>(null)
   const etaDeadline = useRef<number | null>(null)
   const stageStarted = useRef<number>(0)
   const stageEstimate = useRef<number>(0)
@@ -161,6 +163,7 @@ export default function App() {
     void probeWebCodecs()
     const timer = window.setInterval(() => {
       if (etaDeadline.current) setEtaSeconds(Math.max(0, Math.ceil((etaDeadline.current - Date.now()) / 1000)))
+      if (processStartedAt.current !== null) setElapsedSeconds(Math.floor((Date.now() - processStartedAt.current) / 1000))
     }, 1000)
     return () => {
       active = false
@@ -169,6 +172,14 @@ export default function App() {
       outputUrls.current.clear()
     }
   }, [])
+
+  function formatElapsed(seconds: number) {
+    const value = Math.max(0, seconds)
+    const hours = Math.floor(value / 3600)
+    const minutes = Math.floor((value % 3600) / 60)
+    const rest = value % 60
+    return hours > 0 ? `${hours}j ${minutes}m ${rest}d` : minutes > 0 ? `${minutes}m ${rest}d` : `${rest} detik`
+  }
 
   function formatEta(seconds: number) {
     const value = Math.max(0, seconds)
@@ -412,7 +423,7 @@ export default function App() {
   async function runSplit() {
     if (!sources.length || busy) return
     cancelRequested.current = false
-    setBusy(true); setError(''); setProgress(0)
+    setBusy(true); setError(''); setProgress(0); setElapsedSeconds(0); processStartedAt.current = Date.now()
     outputUrls.current.forEach(url => URL.revokeObjectURL(url))
     outputUrls.current.clear()
     setOutputs([]); setSelectedOutputIds([]); setZipError('')
@@ -503,6 +514,8 @@ export default function App() {
       }
     } finally {
       setBusy(false); setEtaSeconds(null); etaDeadline.current = null
+      if (processStartedAt.current !== null) setElapsedSeconds(Math.floor((Date.now() - processStartedAt.current) / 1000))
+      processStartedAt.current = null
     }
   }
 
@@ -588,7 +601,7 @@ export default function App() {
         <small>{webCodecsStatus === 'supported' ? 'Browser melaporkan konfigurasi H.264 720p dapat digunakan. Ini belum membuktikan akselerasi hardware aktif; ekspor tetap memakai FFmpeg sampai jalur muxing MP4 WebCodecs selesai dibuat.' : 'FFmpeg.wasm tetap menjadi mesin ekspor utama agar pemrosesan tetap kompatibel.'}</small>
       </div>
       <div className={`device-advice device-${deviceProfile.tier}`}><b>{deviceProfile.label}</b><span>{deviceProfile.memory !== null ? `RAM browser: sekitar ${deviceProfile.memory} GB` : 'RAM: tidak dilaporkan browser'} · {deviceProfile.cores !== null ? `${deviceProfile.cores} core CPU terdeteksi` : 'Jumlah core CPU tidak dilaporkan'}</span><small>{deviceProfile.tier === 'hemat' ? 'Untuk menghindari kehabisan memori, proses satu video berukuran besar dalam satu sesi dan pilih Original tanpa subtitle jika mengutamakan kecepatan.' : deviceProfile.tier === 'tinggi' ? 'Perangkat terdeteksi memiliki kapasitas relatif tinggi. Render resolusi tinggi tetap bergantung pada codec dan suhu perangkat.' : 'Profil ini perkiraan karena browser membatasi informasi perangkat. Gunakan Original tanpa subtitle untuk pemotongan tercepat.'}</small></div>
-      {(busy || progress > 0) && <div className="progress-wrap"><div className="progress-label"><span>{status}{etaSeconds !== null ? ` · Estimasi selesai ${formatEta(etaSeconds)} lagi` : busy ? " · Menghitung estimasi…" : ""}</span><b>{progress}%</b></div><div className="progress-track"><div style={{width: progress + '%'}}/></div></div>}
+      {(busy || progress > 0) && <div className="progress-wrap"><div className="progress-label"><span>{status}{busy ? ` · Berjalan ${formatElapsed(elapsedSeconds)}${etaSeconds !== null ? ` · Estimasi tahap ini ${formatEta(etaSeconds)}` : ' · Menghitung estimasi tahap…'}` : elapsedSeconds > 0 ? ` · Waktu proses ${formatElapsed(elapsedSeconds)}` : ''}</span><b>{progress}%</b></div><div className="progress-track"><div style={{width: progress + '%'}}/></div></div>}
       {error && <div className="error-box">{error}</div>}
       {!error && <p className="status-message">{status}</p>}
     </section>
