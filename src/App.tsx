@@ -112,6 +112,9 @@ export default function App() {
   }, [])
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState(0)
+  const [completedJobs, setCompletedJobs] = useState(0)
+  const [totalJobsState, setTotalJobsState] = useState(0)
+  const progressContext = useRef({ completed: 0, total: 0 })
   const [status, setStatus] = useState('Pilih video untuk mulai mengedit.')
   const [etaSeconds, setEtaSeconds] = useState<number | null>(null)
   const [elapsedSeconds, setElapsedSeconds] = useState(0)
@@ -231,7 +234,12 @@ export default function App() {
     engine.on('log', ({ message }) => {
       if (message.includes('frame=') || message.includes('time=')) setStatus('Mesin video sedang memproses klip…')
     })
-    engine.on('progress', ({ progress: value }) => setProgress(Math.max(0, Math.min(100, Math.round(value * 100)))))
+    engine.on('progress', ({ progress: value }) => {
+      const context = progressContext.current
+      if (!context.total) return
+      const overall = ((context.completed + Math.max(0, Math.min(1, value))) / context.total) * 100
+      setProgress(Math.max(0, Math.min(99, Math.round(overall))))
+    })
     setStage('Memuat mesin FFmpeg lokal dari server aplikasi…', 25)
     try {
       setStage('Memuat mesin video dari server aplikasi…', 20)
@@ -430,10 +438,13 @@ export default function App() {
     const deviceFactor = deviceProfile.tier === 'hemat' ? 1.8 : deviceProfile.tier === 'tinggi' ? 0.8 : 1
     setStage('Menyiapkan antrean video…', Math.max(10, Math.ceil(totalDuration * (includeSubtitles ? 2.5 : renderMode === 'fast' ? 0.08 : 1.2) * deviceFactor)))
     const created: Output[] = []
+    const totalJobs = sources.reduce((sum, source) => sum + (mode === 'duration' ? Math.ceil(source.duration / Math.max(1, splitSeconds)) : Math.max(1, Math.min(500, splitCount))), 0)
+    let completed = 0
+    progressContext.current = { completed: 0, total: Math.max(1, totalJobs) }
+    setCompletedJobs(0)
+    setTotalJobsState(totalJobs)
     try {
       const engine = await loadEngine()
-      let completed = 0
-      const totalJobs = sources.reduce((sum, source) => sum + (mode === 'duration' ? Math.ceil(source.duration / Math.max(1, splitSeconds)) : Math.max(1, Math.min(500, splitCount))), 0)
       for (let sourceIndex = 0; sourceIndex < sources.length; sourceIndex++) {
         if (cancelRequested.current) break
         const source = sources[sourceIndex]
@@ -452,6 +463,7 @@ export default function App() {
             if (duration <= 0) continue
             const outputName = `${safeName(source.file.name)}_Part_${String(part + 1).padStart(2, '0')}.mp4`
             setStatus(`Video ${sourceIndex + 1}/${sources.length} · Membuat Part ${part + 1}/${count}`)
+            progressContext.current = { completed, total: Math.max(1, totalJobs) }
             setProgress(Math.round((completed / Math.max(1, totalJobs)) * 100))
             const fastArgs = [
               '-ss', start.toFixed(3), '-i', inputName, '-t', duration.toFixed(3),
@@ -492,6 +504,9 @@ export default function App() {
             setSelectedOutputIds(old => [...old, created[created.length - 1].id])
             await engine.deleteFile(outputName)
             completed++
+            progressContext.current = { completed, total: Math.max(1, totalJobs) }
+            setCompletedJobs(completed)
+            setProgress(Math.round((completed / Math.max(1, totalJobs)) * 100))
           }
   
         } finally {
@@ -601,7 +616,7 @@ export default function App() {
         <small>{webCodecsStatus === 'supported' ? 'Browser melaporkan konfigurasi H.264 720p dapat digunakan. Ini belum membuktikan akselerasi hardware aktif; ekspor tetap memakai FFmpeg sampai jalur muxing MP4 WebCodecs selesai dibuat.' : 'FFmpeg.wasm tetap menjadi mesin ekspor utama agar pemrosesan tetap kompatibel.'}</small>
       </div>
       <div className={`device-advice device-${deviceProfile.tier}`}><b>{deviceProfile.label}</b><span>{deviceProfile.memory !== null ? `RAM browser: sekitar ${deviceProfile.memory} GB` : 'RAM: tidak dilaporkan browser'} · {deviceProfile.cores !== null ? `${deviceProfile.cores} core CPU terdeteksi` : 'Jumlah core CPU tidak dilaporkan'}</span><small>{deviceProfile.tier === 'hemat' ? 'Untuk menghindari kehabisan memori, proses satu video berukuran besar dalam satu sesi dan pilih Original tanpa subtitle jika mengutamakan kecepatan.' : deviceProfile.tier === 'tinggi' ? 'Perangkat terdeteksi memiliki kapasitas relatif tinggi. Render resolusi tinggi tetap bergantung pada codec dan suhu perangkat.' : 'Profil ini perkiraan karena browser membatasi informasi perangkat. Gunakan Original tanpa subtitle untuk pemotongan tercepat.'}</small></div>
-      {(busy || progress > 0) && <div className="progress-wrap"><div className="progress-label"><span>{status}{busy ? ` · Berjalan ${formatElapsed(elapsedSeconds)}${etaSeconds !== null ? ` · Estimasi tahap ini ${formatEta(etaSeconds)}` : ' · Menghitung estimasi tahap…'}` : elapsedSeconds > 0 ? ` · Waktu proses ${formatElapsed(elapsedSeconds)}` : ''}</span><b>{progress}%</b></div><div className="progress-track"><div style={{width: progress + '%'}}/></div></div>}
+      {(busy || progress > 0) && <div className="progress-wrap"><div className="progress-label"><span>{status}{busy ? ` · Klip ${completedJobs}/${totalJobsState} selesai · Berjalan ${formatElapsed(elapsedSeconds)}${etaSeconds !== null ? ` · Estimasi tahap ini ${formatEta(etaSeconds)}` : ' · Menghitung estimasi tahap…'}` : elapsedSeconds > 0 ? ` · ${completedJobs}/${totalJobsState} klip · Waktu proses ${formatElapsed(elapsedSeconds)}` : ''}</span><b>{progress}%</b></div><div className="progress-track"><div style={{width: progress + '%'}}/></div></div>}
       {error && <div className="error-box">{error}</div>}
       {!error && <p className="status-message">{status}</p>}
     </section>
