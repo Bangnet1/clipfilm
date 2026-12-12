@@ -65,13 +65,29 @@ export default function App() {
     })
     engine.on('progress', ({ progress: value }) => setProgress(Math.max(0, Math.min(100, Math.round(value * 100)))))
     setStatus('Mengunduh mesin FFmpeg ke browser (sekali saja)…')
-    await engine.load({
-      coreURL: await toBlobURL(`${CORE}/ffmpeg-core.js`, 'text/javascript'),
-      wasmURL: await toBlobURL(`${CORE}/ffmpeg-core.wasm`, 'application/wasm'),
-    })
-    ffmpeg.current = engine
-    setReady(true)
-    return engine
+    try {
+      const cdns = [CORE, 'https://unpkg.com/@ffmpeg/core@0.12.10/dist/umd']
+      let loaded = false
+      let lastError: unknown
+      for (const base of cdns) {
+        try {
+          setStatus('Memuat mesin video…')
+          await engine.load({
+            coreURL: await toBlobURL(`${base}/ffmpeg-core.js`, 'text/javascript'),
+            wasmURL: await toBlobURL(`${base}/ffmpeg-core.wasm`, 'application/wasm'),
+          })
+          loaded = true
+          break
+        } catch (err) { lastError = err }
+      }
+      if (!loaded) throw new Error('Mesin FFmpeg gagal dimuat dari CDN. Periksa koneksi internet, lalu muat ulang halaman. Detail: ' + (lastError instanceof Error ? lastError.message : String(lastError)))
+      ffmpeg.current = engine
+      setReady(true)
+      return engine
+    } catch (err) {
+      try { engine.terminate() } catch {}
+      throw err
+    }
   }
 
   function srtTime(value: number) { const ms = Math.max(0, Math.round(value * 1000)); const h = Math.floor(ms / 3600000); const m = Math.floor((ms % 3600000) / 60000); const s = Math.floor((ms % 60000) / 1000); const milli = ms % 1000; return [h,m,s].map(v => String(v).padStart(2,'0')).join(':') + ',' + String(milli).padStart(3,'0') }
