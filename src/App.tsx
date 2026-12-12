@@ -22,6 +22,9 @@ export default function App() {
   const [splitSeconds, setSplitSeconds] = useState(60)
   const [splitCount, setSplitCount] = useState(5)
   const [renderMode, setRenderMode] = useState<'fast' | 'precise'>('fast')
+  const [exportQuality, setExportQuality] = useState<'original' | '480' | '720' | '1080'>('original')
+  const qualityHeight = exportQuality === 'original' ? null : Number(exportQuality)
+  const qualityCrf = exportQuality === '1080' ? '20' : exportQuality === '480' ? '26' : '23'
   const [ready, setReady] = useState(false)
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState(0)
