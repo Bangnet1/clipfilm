@@ -66,16 +66,23 @@ export default function App() {
     try {
       setStatus('Memuat mesin video dari server aplikasi…')
       const assetBase = new URL(`${import.meta.env.BASE_URL}ffmpeg/`, window.location.href)
-      await engine.load({
-        coreURL: new URL('ffmpeg-core.js', assetBase).href,
-        wasmURL: new URL('ffmpeg-core.wasm', assetBase).href,
-      })
+      const coreURL = new URL('ffmpeg-core.js', assetBase).href
+      const wasmURL = new URL('ffmpeg-core.wasm', assetBase).href
+      const [coreCheck, wasmCheck] = await Promise.all([
+        fetch(coreURL, { cache: 'no-store' }),
+        fetch(wasmURL, { method: 'HEAD', cache: 'no-store' }),
+      ])
+      if (!coreCheck.ok) throw new Error(`FFmpeg core tidak dapat diakses (HTTP ${coreCheck.status}): ${coreURL}`)
+      if (!wasmCheck.ok) throw new Error(`FFmpeg WASM tidak dapat diakses (HTTP ${wasmCheck.status}): ${wasmURL}`)
+      const coreType = coreCheck.headers.get('content-type') || ''
+      if (!coreType.includes('javascript') && !coreType.includes('ecmascript')) throw new Error(`Tipe file FFmpeg core tidak sesuai: ${coreType || 'tidak diketahui'}`)
+      await engine.load({ coreURL, wasmURL })
       ffmpeg.current = engine
       setReady(true)
       return engine
     } catch (err) {
       try { engine.terminate() } catch {}
-      throw err
+      throw new Error('Gagal memuat FFmpeg. ' + (err instanceof Error ? err.message : String(err)))
     }
   }
 
