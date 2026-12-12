@@ -15,6 +15,65 @@ function timecode(value: number) {
 }
 function safeName(name: string) { return name.replace(/\.[^/.]+$/, '').replace(/[^a-z0-9-_]/gi, '_') }
 
+
+function crc32(bytes: Uint8Array) {
+  let crc = 0xffffffff
+  for (let i = 0; i < bytes.length; i++) {
+    crc ^= bytes[i]
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0)
+  }
+  return (crc ^ 0xffffffff) >>> 0
+}
+async function buildZip(files: Output[]) {
+  const encoder = new TextEncoder()
+  const localParts: Uint8Array[] = []
+  const centralParts: Uint8Array[] = []
+  const usedNames = new Set<string>()
+  let offset = 0
+  const now = new Date()
+  const dosTime = (now.getHours() << 11) | (now.getMinutes() << 5) | Math.floor(now.getSeconds() / 2)
+  const dosDate = ((Math.max(1980, now.getFullYear()) - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate()
+  const put16 = (view: DataView, at: number, value: number) => view.setUint16(at, value, true)
+  const put32 = (view: DataView, at: number, value: number) => view.setUint32(at, value >>> 0, true)
+  for (const file of files) {
+    const folder = safeName(file.source) || 'Video'
+    const dot = file.name.lastIndexOf('.')
+    const stem = dot > 0 ? file.name.slice(0, dot) : file.name
+    const ext = dot > 0 ? file.name.slice(dot) : ''
+    let path = folder + '/' + file.name
+    let duplicate = 2
+    while (usedNames.has(path.toLowerCase())) path = folder + '/' + stem + '_' + duplicate++ + ext
+    usedNames.add(path.toLowerCase())
+    const nameBytes = encoder.encode(path)
+    const data = new Uint8Array(await (await fetch(file.url)).arrayBuffer())
+    const crc = crc32(data)
+    const local = new Uint8Array(30 + nameBytes.length)
+    const lv = new DataView(local.buffer)
+    put32(lv, 0, 0x04034b50); put16(lv, 4, 20); put16(lv, 6, 0x0800)
+    put16(lv, 8, 0); put16(lv, 10, dosTime); put16(lv, 12, dosDate)
+    put32(lv, 14, crc); put32(lv, 18, data.length); put32(lv, 22, data.length)
+    put16(lv, 26, nameBytes.length); put16(lv, 28, 0); local.set(nameBytes, 30)
+    localParts.push(local, data)
+    const central = new Uint8Array(46 + nameBytes.length)
+    const cv = new DataView(central.buffer)
+    put32(cv, 0, 0x02014b50); put16(cv, 4, 20); put16(cv, 6, 20)
+    put16(cv, 8, 0x0800); put16(cv, 10, 0)
+    put16(cv, 12, dosTime); put16(cv, 14, dosDate)
+    put32(cv, 16, crc); put32(cv, 20, data.length); put32(cv, 24, data.length)
+    put16(cv, 28, nameBytes.length); put16(cv, 30, 0); put16(cv, 32, 0)
+    put16(cv, 34, 0); put16(cv, 36, 0); put32(cv, 38, 0); put32(cv, 42, offset)
+    central.set(nameBytes, 46); centralParts.push(central)
+    offset += local.length + data.length
+  }
+  const centralSize = centralParts.reduce((sum, part) => sum + part.length, 0)
+  const end = new Uint8Array(22)
+  const ev = new DataView(end.buffer)
+  put32(ev, 0, 0x06054b50); put16(ev, 4, 0); put16(ev, 6, 0)
+  put16(ev, 8, files.length); put16(ev, 10, files.length)
+  put32(ev, 12, centralSize); put32(ev, 16, offset); put16(ev, 20, 0)
+  return new Blob([...localParts, ...centralParts, end], { type: 'application/zip' })
+}
+
 export default function App() {
   const picker = useRef<HTMLInputElement>(null)
   const ffmpeg = useRef<FFmpeg | null>(null)
@@ -22,6 +81,9 @@ export default function App() {
   const cancelRequested = useRef(false)
   const [sources, setSources] = useState<Source[]>([])
   const [outputs, setOutputs] = useState<Output[]>([])
+  const [selectedOutputIds, setSelectedOutputIds] = useState<string[]>([])
+  const [zipBusy, setZipBusy] = useState(false)
+  const [zipError, setZipError] = useState('')
   const [mode, setMode] = useState<'duration' | 'count'>('duration')
   const [splitSeconds, setSplitSeconds] = useState(60)
   const [splitCount, setSplitCount] = useState(5)
@@ -328,13 +390,32 @@ export default function App() {
     }
   }
 
+  async function downloadZip(items: Output[], label: string) {
+    if (!items.length || zipBusy) return
+    setZipBusy(true); setZipError('')
+    try {
+      const zip = await buildZip(items)
+      const url = URL.createObjectURL(zip)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
+      anchor.download = 'AutoSplit-AI-' + label + '-' + stamp + '.zip'
+      document.body.appendChild(anchor); anchor.click(); anchor.remove()
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
+    } catch (err) {
+      setZipError(err instanceof Error ? err.message : 'ZIP gagal dibuat. Coba unduh klip satu per satu.')
+    } finally {
+      setZipBusy(false)
+    }
+  }
+
   async function runSplit() {
     if (!sources.length || busy) return
     cancelRequested.current = false
     setBusy(true); setError(''); setProgress(0)
     outputUrls.current.forEach(url => URL.revokeObjectURL(url))
     outputUrls.current.clear()
-    setOutputs([])
+    setOutputs([]); setSelectedOutputIds([]); setZipError('')
     const deviceFactor = deviceProfile.tier === 'hemat' ? 1.8 : deviceProfile.tier === 'tinggi' ? 0.8 : 1
     setStage('Menyiapkan antrean video…', Math.max(10, Math.ceil(totalDuration * (includeSubtitles ? 2.5 : renderMode === 'fast' ? 0.08 : 1.2) * deviceFactor)))
     const created: Output[] = []
@@ -397,6 +478,7 @@ export default function App() {
         outputUrls.current.add(outputUrl)
         created.push({ id: crypto.randomUUID(), name: outputName, url: outputUrl, size: blob.size, source: source.file.name, part: part + 1, total: count, kind: 'video' })
             setOutputs([...created])
+            setSelectedOutputIds(old => [...old, created[created.length - 1].id])
             await engine.deleteFile(outputName)
             completed++
           }
@@ -511,9 +593,17 @@ export default function App() {
       {!error && <p className="status-message">{status}</p>}
     </section>
     {outputs.length > 0 && <section className="workspace results">
-      <div className="section-heading"><div><span className="step">03</span><h2>Hasil split</h2></div><span className="result-count">{outputs.length} klip</span></div>
-      {outputs.map(output => <div className="result-row" key={output.id}><div className="result-play">▶</div><div className="file-info"><strong>{output.name}</strong><small>{output.kind === 'subtitle' ? 'File subtitle SRT · ' : 'Video MP4 · '}{output.source} · Part {output.part}/{output.total} · {(output.size / 1024 / 1024).toFixed(1)} MB</small></div><a className="download-btn" href={output.url} download={output.name} aria-label={'Unduh ' + output.name}>↓</a></div>)}
-      <p className="hint">Simpan setiap klip ke perangkat. Untuk menjaga penggunaan RAM, hasil dibuat dan diunduh secara bertahap.</p>
+      <div className="section-heading"><div><span className="step">03</span><h2>Hasil split</h2></div><span className="result-count">{outputs.length} klip · {(outputs.reduce((sum, item) => sum + item.size, 0) / 1024 / 1024).toFixed(1)} MB</span></div>
+      <div className="download-toolbar">
+        <label className="select-all"><input type="checkbox" checked={outputs.length > 0 && selectedOutputIds.length === outputs.length} onChange={event => setSelectedOutputIds(event.target.checked ? outputs.map(item => item.id) : [])}/> Pilih semua ({selectedOutputIds.length}/{outputs.length})</label>
+        <div className="zip-actions">
+          <button type="button" className="zip-btn secondary" onClick={() => downloadZip(outputs.filter(item => selectedOutputIds.includes(item.id)), 'Terpilih')} disabled={!selectedOutputIds.length || zipBusy}>{zipBusy ? 'Menyiapkan ZIP…' : '↓ ZIP terpilih (' + selectedOutputIds.length + ')'}</button>
+          <button type="button" className="zip-btn" onClick={() => downloadZip(outputs, 'Semua')} disabled={zipBusy}>{zipBusy ? 'Menyiapkan ZIP…' : '↓ Unduh semua ZIP'}</button>
+        </div>
+      </div>
+      {outputs.map(output => <div className="result-row" key={output.id}><label className="result-select" aria-label={'Pilih ' + output.name}><input type="checkbox" checked={selectedOutputIds.includes(output.id)} onChange={event => setSelectedOutputIds(old => event.target.checked ? [...old, output.id] : old.filter(id => id !== output.id))}/></label><div className="result-play">▶</div><div className="file-info"><strong>{output.name}</strong><small>{output.kind === 'subtitle' ? 'File subtitle SRT · ' : 'Video MP4 · '}{output.source} · Part {output.part}/{output.total} · {(output.size / 1024 / 1024).toFixed(1)} MB</small></div><a className="download-btn" href={output.url} download={output.name} aria-label={'Unduh ' + output.name}>↓</a></div>)}
+      {zipError && <div className="error-box">{zipError}</div>}
+      <p className="hint">ZIP dibuat langsung di perangkat tanpa mengunggah video. File di dalam ZIP dikelompokkan berdasarkan nama video sumber. Unduh satu per satu tetap tersedia.</p>
     </section>}
     <section className="features">
       <div><span>01</span><strong>Split berurutan</strong><small>Durasi custom atau jumlah klip.</small></div>
