@@ -181,7 +181,7 @@ export default function App() {
         const sourceCues = includeSubtitles ? await transcribeSource(source, engine, message => setStatus('Subtitle AI · ' + message)) : []
         const inputName = `input_${sourceIndex}.${(source.file.name.split('.').pop() || 'mp4').replace(/[^a-z0-9]/gi, '')}`
         setStatus(`Memuat ${source.file.name} ke memori pemrosesan…`)
-        await engine.writeFile(inputName, new Uint8Array(await source.file.arrayBuffer()))
+        await engine.writeFile(inputName, source.data.slice())
         const count = mode === 'duration' ? Math.ceil(source.duration / Math.max(1, splitSeconds)) : Math.max(1, Math.min(500, splitCount))
         const length = mode === 'duration' ? Math.max(1, splitSeconds) : source.duration / count
         for (let part = 0; part < count; part++) {
