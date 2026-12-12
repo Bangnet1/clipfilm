@@ -30,10 +30,20 @@ export default function App() {
   const [ready, setReady] = useState(false)
   const deviceProfile = useMemo(() => {
     const nav = navigator as Navigator & { deviceMemory?: number }
-    const memory = nav.deviceMemory ?? 4
-    const cores = navigator.hardwareConcurrency || 4
-    const tier = memory <= 2 || cores <= 4 ? 'hemat' : memory >= 8 && cores >= 8 ? 'tinggi' : 'standar'
-    return { memory, cores, tier, label: tier === 'hemat' ? 'Perangkat hemat' : tier === 'tinggi' ? 'Perangkat bertenaga' : 'Perangkat standar' }
+    // Browser APIs expose coarse estimates and may be unavailable on some Android browsers.
+    const memory = typeof nav.deviceMemory === 'number' ? nav.deviceMemory : null
+    const cores = navigator.hardwareConcurrency || null
+    const tier = (memory !== null && memory <= 2) || (cores !== null && cores <= 4)
+      ? 'hemat'
+      : memory !== null && cores !== null && memory >= 8 && cores >= 8
+        ? 'tinggi'
+        : 'standar'
+    return {
+      memory,
+      cores,
+      tier,
+      label: tier === 'hemat' ? 'Perangkat hemat' : tier === 'tinggi' ? 'Perangkat bertenaga' : 'Perangkat standar',
+    }
   }, [])
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState(0)
@@ -449,13 +459,11 @@ export default function App() {
         <small className="hint">Saat subtitle aktif, aplikasi harus merender ulang video agar teks tertanam. Proses lebih lama daripada Super cepat.</small>
       </div>}
       <div className="engine-status"><span className={ready ? 'status-dot ready' : 'status-dot'} />{ready ? 'Mesin video siap di perangkat' : 'Mesin video akan dimuat saat pertama digunakan'}</div>
-      <div className={`device-advice device-${deviceProfile.tier}`}><b>{deviceProfile.label}</b><span>{deviceProfile.memory} GB RAM terdeteksi (perkiraan) · {deviceProfile.cores} core CPU</span><small>{deviceProfile.tier === 'hemat' ? 'Untuk menghindari kehabisan memori, proses satu video berukuran besar dalam satu sesi dan pilih Original tanpa subtitle jika mengutamakan kecepatan.' : deviceProfile.tier === 'tinggi' ? 'Perangkat terdeteksi memiliki kapasitas relatif tinggi. Render resolusi tinggi tetap bergantung pada codec dan suhu perangkat.' : 'Gunakan Original tanpa subtitle untuk pemotongan tercepat. Encode ulang dan Whisper membutuhkan sumber daya lebih besar.'}</small></div>
+      <div className={`device-advice device-${deviceProfile.tier}`}><b>{deviceProfile.label}</b><span>{deviceProfile.memory !== null ? `RAM browser: sekitar ${deviceProfile.memory} GB` : 'RAM: tidak dilaporkan browser'} · {deviceProfile.cores !== null ? `${deviceProfile.cores} core CPU terdeteksi` : 'Jumlah core CPU tidak dilaporkan'}</span><small>{deviceProfile.tier === 'hemat' ? 'Untuk menghindari kehabisan memori, proses satu video berukuran besar dalam satu sesi dan pilih Original tanpa subtitle jika mengutamakan kecepatan.' : deviceProfile.tier === 'tinggi' ? 'Perangkat terdeteksi memiliki kapasitas relatif tinggi. Render resolusi tinggi tetap bergantung pada codec dan suhu perangkat.' : 'Profil ini perkiraan karena browser membatasi informasi perangkat. Gunakan Original tanpa subtitle untuk pemotongan tercepat.'}</small></div>
       {(busy || progress > 0) && <div className="progress-wrap"><div className="progress-label"><span>{status}{etaSeconds !== null ? ` · Estimasi selesai ${formatEta(etaSeconds)} lagi` : busy ? " · Menghitung estimasi…" : ""}</span><b>{progress}%</b></div><div className="progress-track"><div style={{width: progress + '%'}}/></div></div>}
       {error && <div className="error-box">{error}</div>}
       {!error && <p className="status-message">{status}</p>}
     </section>
-    {sources.length > 0 && <section className="workspace">
-    </section>}
     {outputs.length > 0 && <section className="workspace results">
       <div className="section-heading"><div><span className="step">03</span><h2>Hasil split</h2></div><span className="result-count">{outputs.length} klip</span></div>
       {outputs.map(output => <div className="result-row" key={output.id}><div className="result-play">▶</div><div className="file-info"><strong>{output.name}</strong><small>{output.kind === 'subtitle' ? 'File subtitle SRT · ' : 'Video MP4 · '}{output.source} · Part {output.part}/{output.total} · {(output.size / 1024 / 1024).toFixed(1)} MB</small></div><a className="download-btn" href={output.url} download={output.name} aria-label={'Unduh ' + output.name}>↓</a></div>)}
