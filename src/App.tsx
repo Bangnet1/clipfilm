@@ -6,6 +6,7 @@ type Source = { id: string; file: File; duration: number; width: number; height:
 type Output = { id: string; name: string; url: string; size: number; source: string; part: number; total: number; kind?: 'video' | 'subtitle' }
 type SubtitleCue = { start: number; end: number; text: string }
 let whisperPipeline: any = null
+const subtitleCache = new Map<string, SubtitleCue[]>()
 
 function timecode(value: number) {
   const s = Math.max(0, Math.floor(value))
@@ -201,40 +202,50 @@ export default function App() {
     if (!active.length) return false
     const args: string[] = ['-i', inputName]
     const overlays: string[] = []
-    for (let index = 0; index < active.length; index++) {
-      const cue = active[index]
-      const localStart = Math.max(0, cue.start - start)
-      const localEnd = Math.min(duration, cue.end - start)
-      const imageName = `subtitle_${index}.png`
-      await engine.writeFile(imageName, await makeSubtitlePng(cue.text, source.width, source.height))
-      args.push('-loop', '1', '-framerate', '30', '-t', duration.toFixed(3), '-i', imageName)
-      const inputLabel = `[${index + 1}:v]`
-      const outputLabel = `[sub${index}]`
-      const y = subtitlePosition === 'top' ? 'H*0.08' : subtitlePosition === 'middle' ? '(H-h)/2' : 'H-h-H*0.07'
-      let filter = `${inputLabel}format=rgba`
-      if (subtitleAnimation === 'fade') filter += ',fade=t=in:st=0:d=0.18:alpha=1,fade=t=out:st=' + Math.max(0, localEnd - localStart - 0.18).toFixed(3) + ':d=0.18:alpha=1'
-      if (subtitleAnimation === 'pop') filter += `,scale=w='iw*(0.88+0.12*min(1,t/0.18))':h='ih*(0.88+0.12*min(1,t/0.18))':eval=frame`
-      filter += `[ov${index}];${index === 0 ? '[0:v]' : `[sub${index - 1}]`}[ov${index}]overlay=x=(W-w)/2:y=${y}:enable='between(t,${localStart.toFixed(3)},${localEnd.toFixed(3)})'${outputLabel}`
-      overlays.push(filter)
+    const imageNames: string[] = []
+    try {
+      for (let index = 0; index < active.length; index++) {
+        const cue = active[index]
+        const localStart = Math.max(0, cue.start - start)
+        const localEnd = Math.min(duration, cue.end - start)
+        const cueDuration = Math.max(0.1, localEnd - localStart)
+        const imageName = `subtitle_${index}.png`
+        imageNames.push(imageName)
+        await engine.writeFile(imageName, await makeSubtitlePng(cue.text, source.width, source.height))
+        // One still frame per second is enough: overlay repeats the latest frame over the video.
+        // Limit each image input to its cue duration instead of decoding it for the whole clip.
+        args.push('-loop', '1', '-framerate', '1', '-t', cueDuration.toFixed(3), '-i', imageName)
+        const inputLabel = `[${index + 1}:v]`
+        const outputLabel = `[sub${index}]`
+        const y = subtitlePosition === 'top' ? 'H*0.08' : subtitlePosition === 'middle' ? '(H-h)/2' : 'H-h-H*0.07'
+        let filter = `${inputLabel}format=rgba`
+        if (subtitleAnimation === 'fade') filter += ',fade=t=in:st=0:d=0.18:alpha=1,fade=t=out:st=' + Math.max(0, cueDuration - 0.18).toFixed(3) + ':d=0.18:alpha=1'
+        if (subtitleAnimation === 'pop') filter += `,scale=w='iw*(0.88+0.12*min(1,t/0.18))':h='ih*(0.88+0.12*min(1,t/0.18))':eval=frame`
+        filter += `,setpts=PTS+${localStart.toFixed(3)}/TB[ov${index}];${index === 0 ? '[0:v]' : `[sub${index - 1}]`}[ov${index}]overlay=x=(W-w)/2:y=${y}:enable='between(t,${localStart.toFixed(3)},${localEnd.toFixed(3)})':eof_action=pass:repeatlast=0${outputLabel}`
+        overlays.push(filter)
+      }
+      let graph = overlays.join(';')
+      const finalLabel = `[sub${active.length - 1}]`
+      if (qualityHeight) graph += `; ${finalLabel}scale=w='trunc(iw*min(1,${qualityHeight}/ih)/2)*2':h='trunc(ih*min(1,${qualityHeight}/ih)/2)*2'[vout]`
+      args.push('-filter_complex', graph, '-map', qualityHeight ? '[vout]' : finalLabel, '-map', '0:a?', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', qualityCrf, '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', outputName)
+      const code = await engine.exec(args)
+      if (code !== 0) throw new Error('Gagal menempelkan subtitle. Periksa format video atau kurangi jumlah segmen subtitle.')
+      return true
+    } finally {
+      for (const imageName of imageNames) await engine.deleteFile(imageName).catch(() => {})
     }
-    let graph = overlays.join(';')
-    const finalLabel = `[sub${active.length - 1}]`
-    if (qualityHeight) graph += `; ${finalLabel}scale=w='trunc(iw*min(1,${qualityHeight}/ih)/2)*2':h='trunc(ih*min(1,${qualityHeight}/ih)/2)*2'[vout]`
-    args.push('-filter_complex', graph, '-map', qualityHeight ? '[vout]' : finalLabel, '-map', '0:a?', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', qualityCrf, '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', outputName)
-    const code = await engine.exec(args)
-    for (let index = 0; index < active.length; index++) await engine.deleteFile(`subtitle_${index}.png`).catch(() => {})
-    if (code !== 0) throw new Error('Gagal menempelkan subtitle. Periksa format video atau kurangi jumlah segmen subtitle.')
-    return true
   }
 
 
   async function transcribeSource(source: Source, engine: FFmpeg, onStatus?: (message: string) => void): Promise<SubtitleCue[]> {
+    const cached = subtitleCache.get(source.id)
+    if (cached) { onStatus?.('Menggunakan hasil transkripsi yang tersimpan…'); return cached }
     const extension = (source.file.name.split('.').pop() || 'mp4').replace(/[^a-z0-9]/gi, '')
     const inputName = 'whisper_' + source.id + '.' + extension
     const audioName = 'audio_' + source.id + '.wav'
     try {
       onStatus?.('Mengekstrak audio dari ' + source.file.name + '… (estimasi berdasarkan durasi video)')
-      await engine.writeFile(inputName, source.data.slice())
+      await engine.writeFile(inputName, source.data)
       const exitCode = await engine.exec(['-i', inputName, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-f', 'wav', audioName])
       if (exitCode !== 0) throw new Error('FFmpeg tidak dapat mengekstrak audio. Pastikan video memiliki audio dan formatnya didukung.')
       const wav = await engine.readFile(audioName) as Uint8Array
@@ -261,6 +272,7 @@ export default function App() {
       })
       if (!cues.length && result.text?.trim()) cues.push({ start: 0, end: source.duration, text: result.text.trim() })
       if (!cues.length) throw new Error('Whisper tidak menemukan ucapan. Coba video dengan suara yang lebih jelas.')
+      subtitleCache.set(source.id, cues)
       return cues
     } finally {
       try { await engine.deleteFile(audioName) } catch {}
@@ -282,7 +294,7 @@ export default function App() {
         const sourceCues = includeSubtitles ? await transcribeSource(source, engine, message => setStage('Subtitle AI · ' + message, Math.max(15, Math.ceil(source.duration * 1.5)))) : []
         const inputName = `input_${sourceIndex}.${(source.file.name.split('.').pop() || 'mp4').replace(/[^a-z0-9]/gi, '')}`
         setStage(`Memuat ${source.file.name} ke memori pemrosesan…`, Math.max(2, Math.ceil(source.file.size / (30 * 1024 * 1024))))
-        await engine.writeFile(inputName, source.data.slice())
+        await engine.writeFile(inputName, source.data)
         const count = mode === 'duration' ? Math.ceil(source.duration / Math.max(1, splitSeconds)) : Math.max(1, Math.min(500, splitCount))
         const length = mode === 'duration' ? Math.max(1, splitSeconds) : source.duration / count
         for (let part = 0; part < count; part++) {
