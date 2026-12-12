@@ -221,8 +221,10 @@ export default function App() {
       filter += `[ov${index}];${index === 0 ? '[0:v]' : `[sub${index - 1}]`}[ov${index}]overlay=x=(W-w)/2:y=${y}:enable='between(t,${localStart.toFixed(3)},${localEnd.toFixed(3)})'${outputLabel}`
       overlays.push(filter)
     }
-    const graph = overlays.join(';')
-    args.push('-filter_complex', graph, '-map', `[sub${active.length - 1}]`, '-map', '0:a?', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '23', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', outputName)
+    let graph = overlays.join(';')
+    const finalLabel = `[sub${active.length - 1}]`
+    if (qualityHeight) graph += `; ${finalLabel}scale=w='trunc(iw*min(1,${qualityHeight}/ih)/2)*2':h='trunc(ih*min(1,${qualityHeight}/ih)/2)*2'[vout]`
+    args.push('-filter_complex', graph, '-map', qualityHeight ? '[vout]' : finalLabel, '-map', '0:a?', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', qualityCrf, '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', outputName)
     const code = await engine.exec(args)
     for (let index = 0; index < active.length; index++) await engine.deleteFile(`subtitle_${index}.png`).catch(() => {})
     if (code !== 0) throw new Error('Gagal menempelkan subtitle. Periksa format video atau kurangi jumlah segmen subtitle.')
@@ -322,8 +324,8 @@ export default function App() {
           ]
           const preciseArgs = [
             '-ss', start.toFixed(3), '-i', inputName, '-t', duration.toFixed(3),
-            '-map', '0:v:0', '-map', '0:a?', '-c:v', 'libx264', '-preset', 'ultrafast',
-            '-crf', '23', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart',
+            '-map', '0:v:0', '-map', '0:a?', ...(qualityHeight ? ['-vf', `scale=w='trunc(iw*min(1,${qualityHeight}/ih)/2)*2':h='trunc(ih*min(1,${qualityHeight}/ih)/2)*2'`] : []), '-c:v', 'libx264', '-preset', 'ultrafast',
+            '-crf', qualityCrf, '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart',
             '-avoid_negative_ts', 'make_zero', outputName,
           ]
           const subtitlesBurned = includeSubtitles && sourceCues.length
@@ -331,7 +333,7 @@ export default function App() {
             : false
           if (!subtitlesBurned) {
             let exitCode: number
-            if (renderMode === 'fast') {
+            if (!needsEncoding) {
               setStage(`⚡ Memotong tanpa render ulang · Part ${part + 1}/${count}`, Math.max(2, Math.ceil(duration * 0.08)))
               exitCode = await engine.exec(fastArgs)
               if (exitCode !== 0) {
@@ -339,7 +341,7 @@ export default function App() {
                 exitCode = await engine.exec(preciseArgs)
               }
             } else {
-              setStage(`Merender ulang untuk potongan lebih presisi · Part ${part + 1}/${count}`, Math.max(8, Math.ceil(duration * 1.2)))
+              setStage(`${exportQuality !== 'original' ? `Merender kualitas ${exportQuality}p` : 'Merender ulang untuk potongan lebih presisi'} · Part ${part + 1}/${count}`, Math.max(8, Math.ceil(duration * 1.2)))
               exitCode = await engine.exec(preciseArgs)
             }
             if (exitCode !== 0) throw new Error(`FFmpeg gagal membuat ${outputName}. Coba mode Super cepat atau gunakan video MP4 H.264.`)
@@ -391,12 +393,17 @@ export default function App() {
       {mode === 'duration' ? <div className="settings-card"><label>Durasi setiap klip</label><div className="duration-options">{[15,30,60,90,120].map(value => <button key={value} className={splitSeconds === value ? 'chosen' : ''} onClick={() => setSplitSeconds(value)}>{value}<small>detik</small></button>)}</div><div className="custom-field"><span>Atau isi durasi sendiri (detik)</span><input type="number" min="1" max="3600" value={splitSeconds} onChange={event => setSplitSeconds(Math.max(1, Math.min(3600, Number(event.target.value) || 1)))}/></div></div> : <div className="settings-card"><label>Jumlah klip per video</label><div className="count-control"><button onClick={() => setSplitCount(Math.max(1, splitCount - 1))}>−</button><strong>{splitCount}</strong><button onClick={() => setSplitCount(Math.min(500, splitCount + 1))}>+</button></div><small className="hint">Durasi dibagi rata. Maksimal 500 klip per video.</small></div>}
       <div className="output-note"><span>✦</span><p>Nama file dibuat otomatis: <b>NamaVideo_Part_01.mp4</b>, Part 02, dan seterusnya. Klip terakhir menyesuaikan sisa durasi.</p></div>
       <div className="settings-card render-settings">
-        <label>Kecepatan pemrosesan</label>
+        <label>Kualitas video saat ekspor</label>
+        <div className="mode-switch quality-options">
+          {([{value:'original',label:'Original'},{value:'480',label:'480p'},{value:'720',label:'720p HD'},{value:'1080',label:'1080p Full HD'}] as const).map(option => <button key={option.value} className={exportQuality === option.value ? 'active' : ''} onClick={() => setExportQuality(option.value)} disabled={busy}>{option.label}</button>)}
+        </div>
+        <small className="hint">{exportQuality === 'original' ? 'Resolusi dan kualitas mengikuti video sumber.' : `Ekspor maksimal ${exportQuality}p. Video yang lebih kecil tidak diperbesar. Proses encode ulang lebih lama.`}</small>
+        <label style={{display:'block',marginTop:16}}>Kecepatan pemrosesan</label>
         <div className="mode-switch">
           <button className={renderMode === 'fast' ? 'active' : ''} onClick={() => setRenderMode('fast')} disabled={busy}>⚡ Super cepat</button>
           <button className={renderMode === 'precise' ? 'active' : ''} onClick={() => setRenderMode('precise')} disabled={busy}>Presisi</button>
         </div>
-        <small className="hint">{renderMode === 'fast' ? 'Tanpa encode ulang — jauh lebih cepat dan kualitas asli terjaga. Batas potong mengikuti keyframe terdekat; jika format tidak cocok, aplikasi otomatis mencoba render kompatibel.' : 'Encode ulang agar titik potong lebih presisi. Lebih lambat dan lebih berat untuk HP.'}</small>
+        <small className="hint">{needsEncoding ? 'Encode ulang aktif karena kualitas ekspor perlu disesuaikan atau subtitle ditempel.' : renderMode === 'fast' ? 'Tanpa encode ulang — jauh lebih cepat dan kualitas asli terjaga. Batas potong mengikuti keyframe terdekat.' : 'Encode ulang agar titik potong lebih presisi. Lebih lambat dan lebih berat untuk HP.'}</small>
       </div>
       <button className="primary-btn" onClick={runSplit} disabled={!sources.length || busy}>{busy ? <><span className="spinner"/> Memproses…</> : <>▶ &nbsp; Mulai Auto Split</>}</button>
       <label className="subtitle-toggle"><input type="checkbox" checked={includeSubtitles} onChange={event => setIncludeSubtitles(event.target.checked)} disabled={busy || subtitleBusy}/> <span><b>Tempelkan subtitle otomatis ke video</b><small>Subtitle akan menyatu permanen dengan gambar video hasil split.</small></span></label>
