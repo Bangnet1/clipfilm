@@ -76,7 +76,19 @@ export default function App() {
       if (!wasmCheck.ok) throw new Error(`FFmpeg WASM tidak dapat diakses (HTTP ${wasmCheck.status}): ${wasmURL}`)
       const coreType = coreCheck.headers.get('content-type') || ''
       if (!coreType.includes('javascript') && !coreType.includes('ecmascript')) throw new Error(`Tipe file FFmpeg core tidak sesuai: ${coreType || 'tidak diketahui'}`)
-      await engine.load({ coreURL, wasmURL })
+      const classWorkerURL = new URL('worker/worker.js', assetBase).href
+      setStatus('Menyiapkan Web Worker FFmpeg…')
+      let loadTimer: number | undefined
+      try {
+        await Promise.race([
+          engine.load({ classWorkerURL, coreURL, wasmURL }),
+          new Promise<never>((_, reject) => {
+            loadTimer = window.setTimeout(() => reject(new Error('FFmpeg tidak merespons setelah 90 detik. Periksa apakah browser mengizinkan Web Worker dan apakah aset FFmpeg berhasil dimuat.')), 90000)
+          }),
+        ])
+      } finally {
+        if (loadTimer !== undefined) window.clearTimeout(loadTimer)
+      }
       ffmpeg.current = engine
       setReady(true)
       return engine
