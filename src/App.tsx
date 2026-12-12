@@ -77,8 +77,7 @@ export default function App() {
     let active = true
     const probeWebCodecs = async () => {
       try {
-        type EncoderApi = { isConfigSupported: (config: Record<string, unknown>) => Promise<{ supported: boolean }> }
-        const encoder = (window as Window & { VideoEncoder?: EncoderApi }).VideoEncoder
+        const encoder = window.VideoEncoder
         if (!encoder) {
           if (active) setWebCodecsStatus('unsupported')
           return
