@@ -62,7 +62,7 @@ export default function App() {
       if (message.includes('frame=') || message.includes('time=')) setStatus('Mesin video sedang memproses klip…')
     })
     engine.on('progress', ({ progress: value }) => setProgress(Math.max(0, Math.min(100, Math.round(value * 100)))))
-    setStatus('Mengunduh mesin FFmpeg ke browser (sekali saja)…')
+    setStatus('Memuat mesin FFmpeg lokal dari server aplikasi…')
     try {
       setStatus('Memuat mesin video dari server aplikasi…')
       const assetBase = new URL(`${import.meta.env.BASE_URL}ffmpeg/`, window.location.href)
@@ -225,7 +225,8 @@ export default function App() {
       {mode === 'duration' ? <div className="settings-card"><label>Durasi setiap klip</label><div className="duration-options">{[15,30,60,90,120].map(value => <button key={value} className={splitSeconds === value ? 'chosen' : ''} onClick={() => setSplitSeconds(value)}>{value}<small>detik</small></button>)}</div><div className="custom-field"><span>Atau isi durasi sendiri (detik)</span><input type="number" min="1" max="3600" value={splitSeconds} onChange={event => setSplitSeconds(Math.max(1, Math.min(3600, Number(event.target.value) || 1)))}/></div></div> : <div className="settings-card"><label>Jumlah klip per video</label><div className="count-control"><button onClick={() => setSplitCount(Math.max(1, splitCount - 1))}>−</button><strong>{splitCount}</strong><button onClick={() => setSplitCount(Math.min(500, splitCount + 1))}>+</button></div><small className="hint">Durasi dibagi rata. Maksimal 500 klip per video.</small></div>}
       <div className="output-note"><span>✦</span><p>Nama file dibuat otomatis: <b>NamaVideo_Part_01.mp4</b>, Part 02, dan seterusnya. Klip terakhir menyesuaikan sisa durasi.</p></div>
       <button className="primary-btn" onClick={runSplit} disabled={!sources.length || busy}>{busy ? <><span className="spinner"/> Memproses…</> : <>▶ &nbsp; Mulai Auto Split</>}</button>
-      <label className="subtitle-toggle"><input type="checkbox" checked={includeSubtitles} onChange={event => setIncludeSubtitles(event.target.checked)} disabled={busy || subtitleBusy}/> <span><b>Sertakan subtitle otomatis</b><small>Opsional · Buat file SRT terpisah untuk setiap klip. Proses transkripsi membutuhkan waktu lebih lama.</small></span></label>\n      <div className="engine-status"><span className={ready ? 'status-dot ready' : 'status-dot'} />{ready ? 'Mesin video siap di perangkat' : 'Mesin video akan dimuat saat pertama digunakan'}</div>
+      <label className="subtitle-toggle"><input type="checkbox" checked={includeSubtitles} onChange={event => setIncludeSubtitles(event.target.checked)} disabled={busy || subtitleBusy}/> <span><b>Sertakan subtitle otomatis</b><small>Opsional · Buat file SRT terpisah untuk setiap klip. Proses transkripsi membutuhkan waktu lebih lama.</small></span></label>
+      <div className="engine-status"><span className={ready ? 'status-dot ready' : 'status-dot'} />{ready ? 'Mesin video siap di perangkat' : 'Mesin video akan dimuat saat pertama digunakan'}</div>
       {(busy || progress > 0) && <div className="progress-wrap"><div className="progress-label"><span>{status}</span><b>{progress}%</b></div><div className="progress-track"><div style={{width: progress + '%'}}/></div></div>}
       {error && <div className="error-box">{error}</div>}
       {!error && <p className="status-message">{status}</p>}
