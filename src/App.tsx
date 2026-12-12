@@ -28,6 +28,13 @@ export default function App() {
   const qualityHeight = exportQuality === 'original' ? null : Number(exportQuality)
   const qualityCrf = exportQuality === '1080' ? '20' : exportQuality === '480' ? '26' : '23'
   const [ready, setReady] = useState(false)
+  const deviceProfile = useMemo(() => {
+    const nav = navigator as Navigator & { deviceMemory?: number }
+    const memory = nav.deviceMemory ?? 4
+    const cores = navigator.hardwareConcurrency || 4
+    const tier = memory <= 2 || cores <= 4 ? 'hemat' : memory >= 8 && cores >= 8 ? 'tinggi' : 'standar'
+    return { memory, cores, tier, label: tier === 'hemat' ? 'Perangkat hemat' : tier === 'tinggi' ? 'Perangkat bertenaga' : 'Perangkat standar' }
+  }, [])
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState(0)
   const [status, setStatus] = useState('Pilih video untuk mulai mengedit.')
@@ -291,7 +298,8 @@ export default function App() {
     outputUrls.current.forEach(url => URL.revokeObjectURL(url))
     outputUrls.current.clear()
     setOutputs([])
-    setStage('Menyiapkan antrean video…', Math.max(10, Math.ceil(totalDuration * (includeSubtitles ? 2.5 : renderMode === 'fast' ? 0.08 : 1.2))))
+    const deviceFactor = deviceProfile.tier === 'hemat' ? 1.8 : deviceProfile.tier === 'tinggi' ? 0.8 : 1
+    setStage('Menyiapkan antrean video…', Math.max(10, Math.ceil(totalDuration * (includeSubtitles ? 2.5 : renderMode === 'fast' ? 0.08 : 1.2) * deviceFactor)))
     const created: Output[] = []
     try {
       const engine = await loadEngine()
@@ -441,6 +449,7 @@ export default function App() {
         <small className="hint">Saat subtitle aktif, aplikasi harus merender ulang video agar teks tertanam. Proses lebih lama daripada Super cepat.</small>
       </div>}
       <div className="engine-status"><span className={ready ? 'status-dot ready' : 'status-dot'} />{ready ? 'Mesin video siap di perangkat' : 'Mesin video akan dimuat saat pertama digunakan'}</div>
+      <div className={`device-advice device-${deviceProfile.tier}`}><b>{deviceProfile.label}</b><span>{deviceProfile.memory} GB RAM terdeteksi (perkiraan) · {deviceProfile.cores} core CPU</span><small>{deviceProfile.tier === 'hemat' ? 'Untuk menghindari kehabisan memori, proses satu video berukuran besar dalam satu sesi dan pilih Original tanpa subtitle jika mengutamakan kecepatan.' : deviceProfile.tier === 'tinggi' ? 'Perangkat terdeteksi memiliki kapasitas relatif tinggi. Render resolusi tinggi tetap bergantung pada codec dan suhu perangkat.' : 'Gunakan Original tanpa subtitle untuk pemotongan tercepat. Encode ulang dan Whisper membutuhkan sumber daya lebih besar.'}</small></div>
       {(busy || progress > 0) && <div className="progress-wrap"><div className="progress-label"><span>{status}{etaSeconds !== null ? ` · Estimasi selesai ${formatEta(etaSeconds)} lagi` : busy ? " · Menghitung estimasi…" : ""}</span><b>{progress}%</b></div><div className="progress-track"><div style={{width: progress + '%'}}/></div></div>}
       {error && <div className="error-box">{error}</div>}
       {!error && <p className="status-message">{status}</p>}
