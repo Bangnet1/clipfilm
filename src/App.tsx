@@ -44,6 +44,7 @@ export default function App() {
   const [subtitleAnimation, setSubtitleAnimation] = useState<'none' | 'fade' | 'pop'>('fade')
   const [subtitlePosition, setSubtitlePosition] = useState<'top' | 'middle' | 'bottom'>('bottom')
   const [subtitlePreviewText, setSubtitlePreviewText] = useState('Ini contoh tampilan subtitle pada video Anda.')
+  const [subtitlePreviewFormat, setSubtitlePreviewFormat] = useState<'landscape' | 'portrait'>('landscape')
   const [subtitleStatus, setSubtitleStatus] = useState('Pilih video untuk membuat subtitle Bahasa Indonesia.')
 
   function setStage(message: string, estimateSeconds: number | null = null) {
@@ -420,7 +421,14 @@ export default function App() {
           <label>Posisi<select value={subtitlePosition} onChange={event => setSubtitlePosition(event.target.value as typeof subtitlePosition)} disabled={busy}><option value="top">Atas</option><option value="middle">Tengah</option><option value="bottom">Bawah</option></select></label>
         </div>
         <div className="subtitle-preview-wrap">
-          <div className={`subtitle-preview-frame position-${subtitlePosition}`}>
+          <div className="preview-format-control">
+            <span>Format preview</span>
+            <div className="mode-switch">
+              <button type="button" className={subtitlePreviewFormat === 'landscape' ? 'active' : ''} onClick={() => setSubtitlePreviewFormat('landscape')} disabled={busy}>▰ Landscape 16:9</button>
+              <button type="button" className={subtitlePreviewFormat === 'portrait' ? 'active' : ''} onClick={() => setSubtitlePreviewFormat('portrait')} disabled={busy}>▯ Portrait 9:16</button>
+            </div>
+          </div>
+          <div className={`subtitle-preview-frame ${subtitlePreviewFormat} position-${subtitlePosition}`}>
             <div className={`subtitle-preview-caption template-${subtitleTemplate} font-${subtitleFont} animation-${subtitleAnimation}`} style={{ fontSize: `clamp(11px, ${subtitleSize / 2.5}px, 28px)` }}>{subtitlePreviewText || 'Tulis contoh teks subtitle…'}</div>
             <span className="preview-watermark">PREVIEW</span>
           </div>
