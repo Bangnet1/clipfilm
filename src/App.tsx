@@ -34,8 +34,6 @@ export default function App() {
   const stageStarted = useRef<number>(0)
   const stageEstimate = useRef<number>(0)
   const [error, setError] = useState('')
-  const [subtitles, setSubtitles] = useState<SubtitleCue[]>([])
-  const [subtitleBusy, setSubtitleBusy] = useState(false)
   const [includeSubtitles, setIncludeSubtitles] = useState(false)
   const needsEncoding = renderMode === 'precise' || exportQuality !== 'original' || includeSubtitles
   const [subtitleTemplate, setSubtitleTemplate] = useState<'classic' | 'clean' | 'bold' | 'box'>('classic')
@@ -45,7 +43,6 @@ export default function App() {
   const [subtitlePosition, setSubtitlePosition] = useState<'top' | 'middle' | 'bottom'>('bottom')
   const [subtitlePreviewText, setSubtitlePreviewText] = useState('Ini contoh tampilan subtitle pada video Anda.')
   const [subtitlePreviewFormat, setSubtitlePreviewFormat] = useState<'landscape' | 'portrait'>('landscape')
-  const [subtitleStatus, setSubtitleStatus] = useState('Pilih video untuk membuat subtitle Bahasa Indonesia.')
 
   function setStage(message: string, estimateSeconds: number | null = null) {
     setStatus(message)
@@ -149,8 +146,6 @@ export default function App() {
     }
   }
 
-  function srtTime(value: number) { const ms = Math.max(0, Math.round(value * 1000)); const h = Math.floor(ms / 3600000); const m = Math.floor((ms % 3600000) / 60000); const s = Math.floor((ms % 60000) / 1000); const milli = ms % 1000; return [h,m,s].map(v => String(v).padStart(2,'0')).join(':') + ',' + String(milli).padStart(3,'0') }
-
   async function makeSubtitlePng(text: string, width: number, height: number): Promise<Uint8Array<ArrayBuffer>> {
     const scale = Math.min(1, 1280 / width)
     const canvas = document.createElement('canvas')
@@ -233,66 +228,6 @@ export default function App() {
   }
 
 
-  async function transcribeSource(source: Source, engine: FFmpeg, onStatus?: (message: string) => void): Promise<SubtitleCue[]> {
-    const extension = (source.file.name.split('.').pop() || 'mp4').replace(/[^a-z0-9]/gi, '')
-    const inputName = 'whisper_' + source.id + '.' + extension
-    const audioName = 'audio_' + source.id + '.wav'
-    try {
-      onStatus?.('Mengekstrak audio dari ' + source.file.name + '… (estimasi berdasarkan durasi video)')
-      await engine.writeFile(inputName, source.data.slice())
-      const exitCode = await engine.exec(['-i', inputName, '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-f', 'wav', audioName])
-      if (exitCode !== 0) throw new Error('FFmpeg tidak dapat mengekstrak audio. Pastikan video memiliki audio dan formatnya didukung.')
-      const wav = await engine.readFile(audioName) as Uint8Array
-      const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength)
-      let offset = 12
-      while (offset + 8 <= wav.byteLength) {
-        const chunkId = String.fromCharCode(wav[offset], wav[offset + 1], wav[offset + 2], wav[offset + 3])
-        const chunkSize = view.getUint32(offset + 4, true)
-        if (chunkId === 'data') { offset += 8; break }
-        offset += 8 + chunkSize + (chunkSize % 2)
-      }
-      const sampleCount = Math.max(0, Math.floor((wav.byteLength - offset) / 2))
-      if (!sampleCount) throw new Error('Audio kosong atau tidak terbaca.')
-      const audio = new Float32Array(sampleCount)
-      for (let i = 0; i < sampleCount; i++) audio[i] = view.getInt16(offset + i * 2, true) / 32768
-      onStatus?.('Memuat model Whisper lokal (pertama kali perlu unduhan model)…')
-      if (!whisperPipeline) whisperPipeline = await pipeline('automatic-speech-recognition', 'onnx-community/whisper-tiny', { device: 'wasm', dtype: 'q8' })
-      onStatus?.('Whisper mengenali ucapan Bahasa Indonesia…')
-      const result = await whisperPipeline(audio, { language: 'indonesian', task: 'transcribe', return_timestamps: 'chunk', chunk_length_s: 30, stride_length_s: 5 }) as { text?: string; chunks?: Array<{ timestamp?: [number | null, number | null]; text: string }> }
-      const chunks = (result.chunks || []).filter(chunk => chunk.text?.trim())
-      const cues: SubtitleCue[] = chunks.map((chunk, index) => {
-        const start = Math.max(0, Number(chunk.timestamp?.[0] ?? index * 5))
-        return { start, end: Math.max(start + 0.5, Number(chunk.timestamp?.[1] ?? Math.min(source.duration, (index + 1) * 5))), text: chunk.text.trim() }
-      })
-      if (!cues.length && result.text?.trim()) cues.push({ start: 0, end: source.duration, text: result.text.trim() })
-      if (!cues.length) throw new Error('Whisper tidak menemukan ucapan. Coba video dengan suara yang lebih jelas.')
-      return cues
-    } finally {
-      try { await engine.deleteFile(audioName) } catch {}
-      try { await engine.deleteFile(inputName) } catch {}
-    }
-  }
-
-  async function createSubtitles() {
-    if (!sources.length || subtitleBusy) return
-    setSubtitleBusy(true); setSubtitles([]); setError('')
-    try {
-      const engine = await loadEngine()
-      const cues = await transcribeSource(sources[0], engine, setSubtitleStatus)
-      setSubtitles(cues)
-      setSubtitleStatus('Selesai: ' + cues.length + ' segmen subtitle dibuat dari ' + sources[0].file.name + '.')
-      setEtaSeconds(null); etaDeadline.current = null
-    } catch (err) {
-      setSubtitleStatus(err instanceof Error ? err.message : String(err))
-    } finally { setSubtitleBusy(false); setEtaSeconds(null); etaDeadline.current = null }
-  }
-
-  function downloadSrt() {
-    if (!subtitles.length) return
-    const content = subtitles.map((cue, index) => String(index + 1) + '\n' + srtTime(cue.start) + ' --> ' + srtTime(cue.end) + '\n' + cue.text).join('\n\n')
-    const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }))
-    const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'AutoSplit_Subtitle_ID.srt'; anchor.click(); URL.revokeObjectURL(url)
-  }
   async function runSplit() {
     if (!sources.length || busy) return
     setBusy(true); setError(''); setProgress(0); setOutputs([])
@@ -407,7 +342,7 @@ export default function App() {
         <small className="hint">{needsEncoding ? 'Encode ulang aktif karena kualitas ekspor perlu disesuaikan atau subtitle ditempel.' : renderMode === 'fast' ? 'Tanpa encode ulang — jauh lebih cepat dan kualitas asli terjaga. Batas potong mengikuti keyframe terdekat.' : 'Encode ulang agar titik potong lebih presisi. Lebih lambat dan lebih berat untuk HP.'}</small>
       </div>
       <button className="primary-btn" onClick={runSplit} disabled={!sources.length || busy}>{busy ? <><span className="spinner"/> Memproses…</> : <>▶ &nbsp; Mulai Auto Split</>}</button>
-      <label className="subtitle-toggle"><input type="checkbox" checked={includeSubtitles} onChange={event => setIncludeSubtitles(event.target.checked)} disabled={busy || subtitleBusy}/> <span><b>Tempelkan subtitle otomatis ke video</b><small>Subtitle akan menyatu permanen dengan gambar video hasil split.</small></span></label>
+      <label className="subtitle-toggle"><input type="checkbox" checked={includeSubtitles} onChange={event => setIncludeSubtitles(event.target.checked)} disabled={busy}/> <span><b>Tempelkan subtitle otomatis ke video</b><small>Subtitle akan menyatu permanen dengan gambar video hasil split.</small></span></label>
       {includeSubtitles && <div className="settings-card subtitle-design">
         <label>Desain subtitle video</label>
         <small className="hint">Template</small>
@@ -445,14 +380,9 @@ export default function App() {
       {!error && <p className="status-message">{status}</p>}
     </section>
     {sources.length > 0 && <section className="workspace">
-      <div className="section-heading"><div><span className="step">03</span><h2>Subtitle AI</h2></div><span className="muted">Whisper · lokal</span></div>
-      <p className="hint">Buat transkripsi Bahasa Indonesia langsung di browser. Model Whisper diunduh saat pertama kali dipakai; file video tidak diunggah ke server.</p>
-      <button className="primary-btn" onClick={createSubtitles} disabled={subtitleBusy}>{subtitleBusy ? <><span className="spinner"/> Membuat subtitle…</> : "✦ Buat subtitle otomatis"}</button>
-      <p className="status-message">{subtitleStatus}</p>
-      {subtitles.length > 0 && <><div className="subtitle-toolbar"><span>{subtitles.length} segmen subtitle</span><button className="download-btn" onClick={downloadSrt}>↓ Unduh SRT</button></div><div className="subtitle-list">{subtitles.slice(0, 12).map((cue, index) => <div className="subtitle-cue" key={index}><small>{srtTime(cue.start)} – {srtTime(cue.end)}</small><span>{cue.text}</span></div>)}</div>{subtitles.length > 12 && <p className="hint">Menampilkan 12 segmen pertama. Semua segmen disertakan dalam file SRT.</p>}</>}
     </section>}
     {outputs.length > 0 && <section className="workspace results">
-      <div className="section-heading"><div><span className="step">04</span><h2>Hasil split</h2></div><span className="result-count">{outputs.length} klip</span></div>
+      <div className="section-heading"><div><span className="step">03</span><h2>Hasil split</h2></div><span className="result-count">{outputs.length} klip</span></div>
       {outputs.map(output => <div className="result-row" key={output.id}><div className="result-play">▶</div><div className="file-info"><strong>{output.name}</strong><small>{output.kind === 'subtitle' ? 'File subtitle SRT · ' : 'Video MP4 · '}{output.source} · Part {output.part}/{output.total} · {(output.size / 1024 / 1024).toFixed(1)} MB</small></div><a className="download-btn" href={output.url} download={output.name} aria-label={'Unduh ' + output.name}>↓</a></div>)}
       <p className="hint">Simpan setiap klip ke perangkat. Untuk menjaga penggunaan RAM, hasil dibuat dan diunduh secara bertahap.</p>
     </section>}
