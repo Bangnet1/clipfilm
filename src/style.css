@@ -33,3 +33,6 @@
 .zip-btn:disabled{opacity:.45;cursor:not-allowed}
 .result-select{flex:0 0 auto}
 @media(max-width:390px){.zip-actions{grid-template-columns:1fr}.zip-btn{min-height:42px}}
+
+.zip-progress{display:flex;flex-direction:column;gap:7px;padding:12px 13px;border:1px solid rgba(142,230,194,.22);border-radius:10px;background:rgba(142,230,194,.055)}
+.zip-progress-label{display:flex;justify-content:space-between;gap:12px;color:#dce9f2;font-size:11px}.zip-progress-label b{color:#8ee6c2;font-variant-numeric:tabular-nums}.zip-progress .progress-track{height:7px}.zip-progress small{color:#aebbd0;font-size:10px;line-height:1.45}
