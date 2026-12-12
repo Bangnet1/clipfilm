@@ -15,6 +15,6 @@
 .preview-format-control .mode-switch button{min-width:0;padding:10px 8px;font-size:11px}
 .subtitle-preview-frame.landscape{aspect-ratio:16/9;width:100%;max-width:none;margin:0 auto}
 .subtitle-preview-frame.portrait{aspect-ratio:9/16;width:min(100%,340px);max-height: min(70vh, 604px);margin:0 auto;padding:12% 6%}
-.subtitle-preview-frame.portrait .subtitle-preview-caption{max-width:92%;font-size:clamp(11px,2.6vw,24px)!important}
+.subtitle-preview-frame.portrait .subtitle-preview-caption{max-width:92%}
 .subtitle-preview-frame.portrait .preview-watermark{top:10px;right:10px}
 @media(max-width:390px){.preview-format-control .mode-switch{grid-template-columns:1fr}.subtitle-preview-frame.portrait{width:min(100%,290px)}}
