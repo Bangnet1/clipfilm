@@ -21,3 +21,4 @@
 
 
 .device-advice{display:flex;flex-direction:column;gap:5px;padding:12px 14px;margin:12px 0;border:1px solid rgba(148,163,184,.2);border-radius:12px;background:rgba(148,163,184,.06);font-size:12px}.device-advice b{font-size:13px}.device-advice span{color:#aebbd0}.device-advice small{color:#aebbd0;line-height:1.5}.device-hemat{border-color:rgba(245,158,11,.3)}.device-tinggi{border-color:rgba(34,197,94,.25)}
+.codec-check{display:flex;flex-direction:column;gap:5px;padding:12px 14px;margin:12px 0;border:1px solid rgba(56,189,248,.22);border-radius:12px;background:rgba(56,189,248,.045);font-size:12px}.codec-check b{font-size:13px}.codec-check small{color:#aebbd0;line-height:1.5}.codec-state{font-weight:700}.codec-supported{color:#86efac}.codec-unsupported,.codec-error{color:#fbbf24}.codec-check .codec-checking{color:#aebbd0}
