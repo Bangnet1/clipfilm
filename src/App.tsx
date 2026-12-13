@@ -88,8 +88,8 @@ export default function App() {
   const outputUrls = useRef<Set<string>>(new Set())
   const cancelRequested = useRef(false)
   const [sources, setSources] = useState<Source[]>([])
-  const [captionFile, setCaptionFile] = useState<File | null>(null)
-  const [captionCues, setCaptionCues] = useState<SubtitleCue[]>([])
+  const [captionFiles, setCaptionFiles] = useState<File[]>([])
+  const [captionResults, setCaptionResults] = useState<Array<{file:File;cues:SubtitleCue[]}>>([])
   const [captionBusy, setCaptionBusy] = useState(false)
   const [captionStatus, setCaptionStatus] = useState('Pilih video untuk membuat caption tanpa melakukan split.')
   const [captionError, setCaptionError] = useState('')
@@ -444,53 +444,49 @@ export default function App() {
   }
 
   async function generateStandaloneCaption() {
-    if (!captionFile || captionBusy || busy) return
-    setCaptionBusy(true); setCaptionError(''); setCaptionCues([])
+    if (!captionFiles.length || captionBusy || busy) return
+    setCaptionBusy(true); setCaptionError(''); setCaptionResults([])
+    const completed: Array<{file:File;cues:SubtitleCue[]}> = []
     try {
       const maxBytes = (deviceProfile.tier === 'hemat' ? 350 : 650) * 1024 * 1024
-      if (captionFile.size > maxBytes) throw new Error(`Ukuran video terlalu besar untuk caption lokal yang aman pada perangkat ini. Batas perkiraan: ${Math.round(maxBytes / 1024 / 1024)} MB.`)
-      setCaptionStatus('Membaca durasi video…')
-      const url = URL.createObjectURL(captionFile)
-      const metadata = await new Promise<{duration:number;width:number;height:number}>((resolve, reject) => {
-        const video = document.createElement('video')
-        video.preload = 'metadata'
-        video.onloadedmetadata = () => { URL.revokeObjectURL(url); resolve({duration:video.duration,width:video.videoWidth || 1280,height:video.videoHeight || 720}) }
-        video.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Video tidak dapat dibaca browser.')) }
-        video.src = url
-      })
-      if (!Number.isFinite(metadata.duration) || metadata.duration <= 0) throw new Error('Durasi video tidak terdeteksi.')
-      const source: Source = { id: crypto.randomUUID(), file: captionFile, ...metadata }
+      const oversized = captionFiles.filter(file => file.size > maxBytes)
+      if (oversized.length) throw new Error('Batas aman perkiraan ' + Math.round(maxBytes / 1024 / 1024) + ' MB. File terlalu besar: ' + oversized.map(file => file.name).join(', '))
       const engine = await loadEngine()
-      const extension = (captionFile.name.split('.').pop() || 'mp4').replace(/[^a-z0-9]/gi, '')
-      const inputName = 'caption_' + source.id + '.' + extension
-      try {
-        setCaptionStatus('Memuat video ke mesin caption lokal…')
-        const bytes = new Uint8Array(await captionFile.arrayBuffer())
-        await engine.writeFile(inputName, bytes)
-        bytes.fill(0)
-        const cues = await transcribeSource(source, engine, inputName, message => setCaptionStatus(message))
-        setCaptionCues(cues)
-        setCaptionStatus(`Selesai: ${cues.length} segmen caption berhasil dibuat.`)
-      } finally {
-        await engine.deleteFile(inputName).catch(() => {})
+      for (let index = 0; index < captionFiles.length; index++) {
+        const file = captionFiles[index], id = crypto.randomUUID()
+        const ext = (file.name.split('.').pop() || 'mp4').replace(/[^a-z0-9]/gi, '')
+        const inputName = 'caption_' + id + '.' + ext
+        try {
+          setCaptionStatus('Video ' + (index + 1) + '/' + captionFiles.length + ': memuat ' + file.name)
+          const bytes = new Uint8Array(await file.arrayBuffer())
+          await engine.writeFile(inputName, bytes); bytes.fill(0)
+          let logText = ''
+          const capture = ({message}:{message:string}) => { logText += message + '\n' }
+          engine.on('log', capture)
+          try { await engine.exec(['-i', inputName]) } catch {}
+          finally { engine.off('log', capture) }
+          const match = logText.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/)
+          if (!match) throw new Error('FFmpeg tidak dapat membaca durasi/codec ' + file.name + '. Coba MP4 H.264 dengan audio.')
+          const duration = Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3])
+          const source: Source = { id, file, duration, width: 1280, height: 720 }
+          const cues = await transcribeSource(source, engine, inputName, message => setCaptionStatus('Video ' + (index + 1) + '/' + captionFiles.length + ' · ' + message))
+          completed.push({file,cues}); setCaptionResults([...completed])
+        } finally { await engine.deleteFile(inputName).catch(() => {}) }
       }
+      setCaptionStatus('Selesai: ' + completed.length + ' video berhasil dibuat caption.')
     } catch (err) {
       setCaptionError(err instanceof Error ? err.message : 'Gagal membuat caption otomatis.')
-      setCaptionStatus('Proses caption tidak selesai.')
-    } finally {
-      setCaptionBusy(false)
-    }
+      setCaptionStatus('Proses berhenti. Hasil video yang sudah selesai tetap tersedia.')
+    } finally { setCaptionBusy(false) }
   }
 
   function downloadStandaloneSrt() {
-    if (!captionCues.length || !captionFile) return
-    const content = captionCues.map((cue, index) => `${index + 1}\n${srtTimestamp(cue.start)} --> ${srtTimestamp(cue.end)}\n${cue.text.trim()}\n`).join('\n')
-    const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }))
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = safeName(captionFile.name) + '.srt'
-    document.body.appendChild(anchor); anchor.click(); anchor.remove()
-    window.setTimeout(() => URL.revokeObjectURL(url), 30000)
+    captionResults.forEach(({file,cues}) => {
+      const content = cues.map((cue,index) => (index + 1) + '\n' + srtTimestamp(cue.start) + ' --> ' + srtTimestamp(cue.end) + '\n' + cue.text.trim() + '\n').join('\n')
+      const url = URL.createObjectURL(new Blob([content], {type:'text/plain;charset=utf-8'}))
+      const anchor = document.createElement('a'); anchor.href=url; anchor.download=safeName(file.name)+'.srt'
+      document.body.appendChild(anchor); anchor.click(); anchor.remove(); window.setTimeout(() => URL.revokeObjectURL(url),30000)
+    })
   }
 
   function removeOutputs(ids: string[]) {
@@ -649,23 +645,23 @@ export default function App() {
       <div className="hero-tags"><span>✦ Tanpa upload</span><span>✦ Tanpa API key</span><span>✦ MP4 HD</span></div>
     </section>
     <section className="workspace standalone-caption">
-      <div className="section-heading"><div><span className="step">AI</span><h2>Auto Caption</h2></div><span className="muted">Mode mandiri</span></div>
-      <p className="hint">Buat subtitle otomatis dari satu video tanpa menjalankan fitur Auto Split. Hasil dapat diunduh sebagai file SRT.</p>
-      <button className="dropzone" type="button" onClick={() => captionPicker.current?.click()} disabled={captionBusy || busy}>
-        <span className="upload-icon">CC</span><strong>{captionFile ? captionFile.name : 'Pilih video untuk Auto Caption'}</strong>
-        <span>MP4, MOV, WebM · Transkripsi Bahasa Indonesia</span><span className="browse-btn">Pilih video</span>
-      </button>
-      <input ref={captionPicker} hidden type="file" accept="video/*" onChange={event => { const file = event.target.files?.[0] || null; setCaptionFile(file); setCaptionCues([]); setCaptionError(''); setCaptionStatus(file ? 'Video siap dibuat caption.' : 'Pilih video untuk membuat caption tanpa melakukan split.'); event.currentTarget.value = '' }} />
-      <div className="process-actions">
-        <button className="primary-btn" type="button" onClick={generateStandaloneCaption} disabled={!captionFile || captionBusy || busy}>{captionBusy ? <><span className="spinner"/> Membuat caption…</> : '✦ Buat Auto Caption'}</button>
-        {captionCues.length > 0 && <button className="zip-btn" type="button" onClick={downloadStandaloneSrt}>↓ Unduh SRT</button>}
+      <div className="section-heading"><div><span className="step">AI</span><h2>Auto Caption</h2></div><span className="muted">Mode mandiri · Multi-video</span></div>
+      <p className="hint">Pilih satu atau beberapa video. Caption dibuat satu per satu tanpa menjalankan Auto Split.</p>
+      <button className="dropzone" type="button" onClick={() => captionPicker.current?.click()} disabled={captionBusy || busy}><span className="upload-icon">CC</span><strong>{captionFiles.length ? captionFiles.length + " video dipilih" : "Pilih video untuk Auto Caption"}</strong><span>MP4, MOV, WebM · Transkripsi Bahasa Indonesia</span><span className="browse-btn">Pilih video</span></button>
+      <input ref={captionPicker} hidden type="file" accept="video/*" multiple onChange={event => { const files=Array.from(event.target.files || []); setCaptionFiles(files); setCaptionResults([]); setCaptionError(""); setCaptionStatus(files.length + " video siap diproses berurutan."); event.currentTarget.value="" }} />
+      <div className="settings-card subtitle-design">
+        <label>Desain caption</label>
+        <div className="mode-switch">{(["classic","clean","bold","box"] as const).map(value => <button key={value} className={subtitleTemplate===value?"active":""} onClick={()=>setSubtitleTemplate(value)} disabled={captionBusy}>{value==="classic"?"Classic":value==="clean"?"Clean":value==="bold"?"Bold":"Box"}</button>)}</div>
+        <div className="subtitle-controls">
+          <label>Font<select value={subtitleFont} onChange={event=>setSubtitleFont(event.target.value as typeof subtitleFont)} disabled={captionBusy}><option value="sans">Sans-serif</option><option value="serif">Serif</option><option value="mono">Monospace</option><option value="rounded">Rounded</option></select></label>
+          <label>Ukuran <b>{subtitleSize}px</b><input type="range" min="24" max="72" step="2" value={subtitleSize} onChange={event=>setSubtitleSize(Number(event.target.value))} disabled={captionBusy}/></label>
+          <label>Animasi<select value={subtitleAnimation} onChange={event=>setSubtitleAnimation(event.target.value as typeof subtitleAnimation)} disabled={captionBusy}><option value="none">Tanpa animasi</option><option value="fade">Fade In / Out</option><option value="pop">Pop</option></select></label>
+          <label>Posisi<select value={subtitlePosition} onChange={event=>setSubtitlePosition(event.target.value as typeof subtitlePosition)} disabled={captionBusy}><option value="top">Atas</option><option value="middle">Tengah</option><option value="bottom">Bawah</option></select></label>
+        </div>
       </div>
-      <p className="status-message">{captionStatus}</p>
-      {captionError && <div className="error-box">{captionError}</div>}
-      {captionCues.length > 0 && <div className="caption-results">
-        <div className="section-heading"><div><h3>Hasil caption</h3></div><span className="muted">{captionCues.length} segmen</span></div>
-        {captionCues.map((cue, index) => <div className="caption-cue" key={index}><span>{srtTimestamp(cue.start).slice(0,8)} – {srtTimestamp(cue.end).slice(0,8)}</span><p>{cue.text}</p></div>)}
-      </div>}
+      <div className="process-actions"><button className="primary-btn" type="button" onClick={generateStandaloneCaption} disabled={!captionFiles.length || captionBusy || busy}>{captionBusy ? <><span className="spinner"/> Membuat caption…</> : "✦ Buat Auto Caption"}</button>{captionResults.length>0 && <button className="zip-btn" type="button" onClick={downloadStandaloneSrt}>↓ Unduh semua SRT</button>}</div>
+      <p className="status-message">{captionStatus}</p>{captionError && <div className="error-box">{captionError}</div>}
+      {captionResults.length>0 && <div className="caption-results"><div className="section-heading"><div><h3>Hasil caption</h3></div><span className="muted">{captionResults.length} video</span></div>{captionResults.map(({file,cues})=><div key={file.name}><b>{file.name}</b>{cues.map((cue,index)=><div className="caption-cue" key={index}><span>{srtTimestamp(cue.start).slice(0,8)} – {srtTimestamp(cue.end).slice(0,8)}</span><p>{cue.text}</p></div>)}</div>)}</div>}
     </section>
     <section className="workspace">
       <div className="section-heading"><div><span className="step">01</span><h2>Video sumber</h2></div><span className="muted">{sources.length} video dipilih</span></div>
