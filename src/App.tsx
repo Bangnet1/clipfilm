@@ -484,7 +484,7 @@ export default function App() {
 
   function downloadStandaloneSrt() {
     if (!captionCues.length || !captionFile) return
-    const content = captionCues.map((cue, index) => `${index + 1}\\n${srtTimestamp(cue.start)} --> ${srtTimestamp(cue.end)}\\n${cue.text.trim()}\\n`).join('\\n')
+    const content = captionCues.map((cue, index) => `${index + 1}\n${srtTimestamp(cue.start)} --> ${srtTimestamp(cue.end)}\n${cue.text.trim()}\n`).join('\n')
     const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }))
     const anchor = document.createElement('a')
     anchor.href = url
@@ -529,7 +529,7 @@ export default function App() {
   }
 
   async function runSplit() {
-    if (!sources.length || busy) return
+    if (!sources.length || busy || captionBusy) return
     cancelRequested.current = false
     setBusy(true); setError(''); setProgress(0); setElapsedSeconds(0); processStartedAt.current = Date.now()
     outputUrls.current.forEach(url => URL.revokeObjectURL(url))
@@ -669,7 +669,7 @@ export default function App() {
     </section>
     <section className="workspace">
       <div className="section-heading"><div><span className="step">01</span><h2>Video sumber</h2></div><span className="muted">{sources.length} video dipilih</span></div>
-      <button className="dropzone" onClick={() => picker.current?.click()} disabled={busy}>
+      <button className="dropzone" onClick={() => picker.current?.click()} disabled={busy || captionBusy}>
         <span className="upload-icon">↑</span><strong>Pilih video dari perangkat</strong><span>MP4, MOV, WebM · Bisa pilih beberapa file</span>
         <span className="browse-btn">Buka galeri</span>
       </button>
@@ -696,7 +696,7 @@ export default function App() {
         <small className="hint">{needsEncoding ? 'Encode ulang aktif karena kualitas ekspor perlu disesuaikan atau subtitle ditempel.' : renderMode === 'fast' ? 'Tanpa encode ulang — jauh lebih cepat dan kualitas asli terjaga. Batas potong mengikuti keyframe terdekat.' : 'Encode ulang agar titik potong lebih presisi. Lebih lambat dan lebih berat untuk HP.'}</small>
       </div>
       <div className="process-actions">
-        <button className="primary-btn" onClick={runSplit} disabled={!sources.length || busy}>{busy ? <><span className="spinner"/> Memproses…</> : <>▶ &nbsp; Mulai Auto Split</>}</button>
+        <button className="primary-btn" onClick={runSplit} disabled={!sources.length || busy || captionBusy}>{busy ? <><span className="spinner"/> Memproses…</> : <>▶ &nbsp; Mulai Auto Split</>}</button>
         {busy && <button className="cancel-btn" onClick={() => { cancelRequested.current = true; setStatus('Permintaan berhenti diterima. Menyelesaikan klip yang sedang diproses…') }}>Hentikan</button>}
       </div>
       <label className="subtitle-toggle"><input type="checkbox" checked={includeSubtitles} onChange={event => setIncludeSubtitles(event.target.checked)} disabled={busy}/> <span><b>Tempelkan subtitle otomatis ke video</b><small>Subtitle akan menyatu permanen dengan gambar video hasil split.</small></span></label>
